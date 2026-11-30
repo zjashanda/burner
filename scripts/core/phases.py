@@ -93,6 +93,21 @@ def parse_device_md5(text: str) -> str | None:
     return matches[-1].lower() if matches else None
 
 
+def _marker_present(marker: str, output: str) -> bool:
+    """Match a success marker, tolerating tool-version wording differences.
+
+    The same flash step is reported as ``FLASH DOWNLOAD SUCCESS`` (img flow) and
+    ``FLASH 0x0 SECTOR DOWNLOAD SUCCESS`` (hex flow). Both mean the transfer
+    finished, so neither may be graded as a failure over wording alone.
+    """
+    text = output or ""
+    if marker in text:
+        return True
+    if marker == "FLASH DOWNLOAD SUCCESS":
+        return bool(re.search(r"FLASH[^\n]*DOWNLOAD SUCCESS", text))
+    return False
+
+
 def csk6_burn_checks(burn: dict, output: str, rc: int) -> dict[str, Any]:
     """Grade one CSK6 flash run. Pure function: no port, no clock, no files.
 
@@ -100,7 +115,7 @@ def csk6_burn_checks(burn: dict, output: str, rc: int) -> dict[str, Any]:
     are not guessed - a measured profile cannot leave them unset, so this only
     happens for a draft, which never reaches a write step.
     """
-    markers = {marker: marker in (output or "") for marker in burn.get("success_markers") or []}
+    markers = {marker: _marker_present(marker, output) for marker in burn.get("success_markers") or []}
     write_size = parse_write_size(output)
     device_md5 = parse_device_md5(output)
     expected_bytes = burn.get("expected_write_bytes")
@@ -116,6 +131,21 @@ def csk6_burn_checks(burn: dict, output: str, rc: int) -> dict[str, Any]:
             "checks": checks, "ok": all(value for value in checks.values() if value is not None)}
 
 
+def _argv_drop_flag(args: list[str], flag: str) -> list[str]:
+    """Remove ``flag`` and its value from an argv list."""
+    out: list[str] = []
+    skip = False
+    for item in args:
+        if skip:
+            skip = False
+            continue
+        if item == flag:
+            skip = True
+            continue
+        out.append(item)
+    return out
+
+
 def csk6_argv(tool: Path, chip, image: Path) -> list[str]:
     values = {"tool": str(tool), "baud": str(chip.transport["burn_baud"]),
               "port": str(chip.transport["burn_port"]), "image": str(image),
@@ -125,6 +155,10 @@ def csk6_argv(tool: Path, chip, image: Path) -> list[str]:
         args = [str(item).format(**values) for item in template]
     except (KeyError, IndexError, ValueError) as exc:
         raise BenchError(f"burn.argv_template has an unknown placeholder: {exc}") from exc
+    # Uart_Burn_Tool rejects `-a <addr>` for .hex images ("Hex file not require -a option");
+    # the address only applies to .img payloads.
+    if Path(image).suffix.lower() == ".hex":
+        args = _argv_drop_flag(args, "-a")
     return [str(tool)] + args
 
 
@@ -190,11 +224,15 @@ def phase_boot(ctx: dict, chip) -> dict:
     if str(profile.control.get("kind")) != "serial-relay":
         raise BenchError(f"boot strap needs control.kind=serial-relay, got {profile.control.get('kind')!r}")
     timing = profile.control.get("timing") or {}
+    strap_release = str(timing.get("strap_release") or "before_burn")
     handle = open_control(profile)
     records: dict[str, Any] = {}
     try:
         records["power_cut"] = send_control(handle, profile, f"boot:{chip.id}",
                                             profile.commands["power_cut"], ctx["audit"])
+        if strap_release == "after_burn":
+            records["strap_clear"] = send_control(handle, profile, f"boot:{chip.id}",
+                                                  profile.commands["strap_off"], ctx["audit"])
         time.sleep(float(timing.get("cut_to_strap_s", 2.0)))
         records["strap_on"] = send_control(handle, profile, f"boot:{chip.id}",
                                            profile.commands["strap_on"], ctx["audit"])
@@ -203,13 +241,14 @@ def phase_boot(ctx: dict, chip) -> dict:
                                                 profile.commands["power_restore"], ctx["audit"])
     finally:
         handle.close()
-    time.sleep(float(timing.get("restore_to_strap_off_s", 8.0)))
-    handle = open_control(profile)
-    try:
-        records["strap_off"] = send_control(handle, profile, f"boot:{chip.id}",
-                                            profile.commands["strap_off"], ctx["audit"])
-    finally:
-        handle.close()
+    if strap_release != "after_burn":
+        time.sleep(float(timing.get("restore_to_strap_off_s", 8.0)))
+        handle = open_control(profile)
+        try:
+            records["strap_off"] = send_control(handle, profile, f"boot:{chip.id}",
+                                                profile.commands["strap_off"], ctx["audit"])
+        finally:
+            handle.close()
     ok = all(record["receipt_ok"] for record in records.values())
     return {"started_at": started, "chip": chip.id, "control": records,
             "verdict": "PASS" if ok else "FAIL",
@@ -380,6 +419,27 @@ def _burn_csk6_tool(ctx: dict, chip, argv: list[str], tool: Path, burn: dict,
     return result, power, timing
 
 
+def _release_strap_after_burn(ctx: dict, chip) -> dict:
+    """CSK6: hold the boot strap through the write, release it only after the tool exits."""
+    timing = ctx["profile"].control.get("timing") or {}
+    if str(timing.get("strap_release") or "before_burn") != "after_burn":
+        return {}
+    out: dict[str, Any] = {}
+    handle = open_control(ctx["profile"])
+    try:
+        out["strap_off"] = send_control(handle, ctx["profile"], f"burn:{chip.id}",
+                                        ctx["profile"].commands["strap_off"], ctx["audit"])
+        time.sleep(0.5)
+        out["power_cut"] = send_control(handle, ctx["profile"], f"burn:{chip.id}",
+                                        ctx["profile"].commands["power_cut"], ctx["audit"])
+        time.sleep(1.0)
+        out["power_restore"] = send_control(handle, ctx["profile"], f"burn:{chip.id}",
+                                            ctx["profile"].commands["power_restore"], ctx["audit"])
+    finally:
+        handle.close()
+    return out
+
+
 def _burn_csk6(ctx: dict, chip) -> dict:
     """CSK6 CH344 bench: Uart_Burn_Tool writes the image, then evidence decides.
 
@@ -421,6 +481,9 @@ def _burn_csk6(ctx: dict, chip) -> dict:
             logger.stop_event.set()
             time.sleep(0.8)
 
+    released = _release_strap_after_burn(ctx, chip)
+    if released:
+        power["strap_release_after_burn"] = released
     log_path = Path(ctx["run_dir"]) / "tool_logs" / f"tool_{chip.id}.log"
     report = csk6_burn_checks(burn, result["output"], result["rc"])
     checks = dict(report["checks"])

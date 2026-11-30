@@ -53,7 +53,8 @@
       "cycle_hold_s": 3.0,
       "tool_connect_lead_s": 2.0,
       "tool_connect_timeout_s": 90,
-      "post_power_wait_s": 0
+      "post_power_wait_s": 0,
+      "strap_release": "after_burn"
     },
     "timing_note": "power_sequence=connect_then_power：先启动 Uart_Burn_Tool 打开烧录口等待，lead 2 s 后 uut-switch1.on 断电、保持 cycle_hold_s=3 s、uut-switch1.off 上电，工具须在 tool_connect_timeout_s=90 s 内出现 CONNECT WITH CHIP SUCCESS 才开始写。NOAH-264/266 的 CONNECT CHIP OVERTIME 记录的是先上下电、板子已完整启动（AP Boot Ready / venus ap appliction）后工具才开串口，所以本次把连接时序显式声明；cycle_hold_s=3 s 沿用 NOAH-266 台架实测，lead/timeout 是本次声明初值，失败按回执 timing 调整，不改台架。"
   },
