@@ -39,6 +39,16 @@ profile 是完整的现场描述，**没有任何继承机制**。加载器拒�
 `timing`（measured 的 serial-relay 必填，单位秒）：`cut_to_strap_s`、`strap_to_restore_s`、
 `restore_to_strap_off_s`、`restore_to_verify_s`、`cycle_hold_s`。
 
+`strap_release`（可选，字符串，默认 `before_burn`）声明 boot 何时释放：
+
+| 取值 | 时序 | 适用 |
+|---|---|---|
+| `before_burn`（默认） | 上电 → 保持 `restore_to_strap_off_s` 后拉低 boot → 起工具写入 | CSK7 及旧行为，未写该键时完全沿用 |
+| `after_burn` | 断电后先补一条 `strap_off` 清原状态 → `strap_on` 拉高 boot → 上电 → 起工具写入 → **工具退出后再** `strap_off` → 断电 0.5 s → 重新上电 | CSK6（boot 必须保持到烧录结束，释放早于工具退出即 FAIL） |
+
+`after_burn` 的释放动作记在 `steps/burn-<chip>.json` 的 `power.strap_release_after_burn`
+（`strap_off` / `power_cut` / `power_restore` 三条回执），无该键时不产生这一节。
+
 电源/连接时序（draft 与 measured 都校验形状）：
 
 | 字段 | 说明 |
