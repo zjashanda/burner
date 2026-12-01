@@ -24,7 +24,7 @@ from typing import Any
 
 from .contract import SCHEMAS, is_sha256, sha256_file
 
-DOWNLOADS = {"ossutil", "storage-http", "local-only"}
+DOWNLOADS = {"ossutil", "storage-http", "public-http", "local-only"}
 KINDS = {"tool", "firmware"}
 ENV_NAME = re.compile(r"^[A-Z][A-Z0-9_]{2,63}$")
 SENSITIVE_KEY = re.compile(r"(secret|passw|token|access_key|private_key|credential|ak_|sk_)", re.I)
@@ -129,6 +129,8 @@ class Assets:
                 raise AssetError(f"{where}.oss.key must not start with '/'")
             if oss_block.get("download") not in DOWNLOADS:
                 raise AssetError(f"{where}.oss.download must be one of {sorted(DOWNLOADS)}")
+            if oss_block.get("download") == "public-http" and not str(oss_block.get("url") or "").startswith("https://"):
+                raise AssetError(f"{where}.oss.url must be an https URL for public-http assets")
             install = asset.get("install")
             if not isinstance(install, dict) or not (install.get("material_rel") or install.get("cache_rel")):
                 raise AssetError(f"{where}.install needs material_rel and/or cache_rel")
@@ -174,10 +176,16 @@ class Assets:
         asset = self.get(asset_id)
         install = asset["install"]
         candidates: list[Path] = []
-        if cache_dir and install.get("cache_rel"):
-            candidates.append(Path(cache_dir) / install["cache_rel"])
-        if material_dir and install.get("material_rel"):
-            candidates.append(Path(material_dir) / install["material_rel"])
+        if asset.get("source_precedence") == "material-first":
+            if material_dir and install.get("material_rel"):
+                candidates.append(Path(material_dir) / install["material_rel"])
+            if cache_dir and install.get("cache_rel"):
+                candidates.append(Path(cache_dir) / install["cache_rel"])
+        else:
+            if cache_dir and install.get("cache_rel"):
+                candidates.append(Path(cache_dir) / install["cache_rel"])
+            if material_dir and install.get("material_rel"):
+                candidates.append(Path(material_dir) / install["material_rel"])
         for candidate in candidates:
             if candidate.is_file():
                 return candidate
@@ -227,7 +235,14 @@ class Assets:
         dest.parent.mkdir(parents=True, exist_ok=True)
         if method == "local-only":
             raise FetchBlocked(f"asset {asset_id} is declared local-only; provision it on the node cache")
-        if method == "ossutil":
+        if method == "public-http":
+            url = str(asset["oss"].get("url") or "").strip()
+            if not url:
+                raise FetchBlocked(f"asset {asset_id} has no public OSS URL")
+            with urllib.request.urlopen(url, timeout=600) as response:  # noqa: S310 - manifest URL
+                with dest.open("wb") as output:
+                    shutil.copyfileobj(response, output)
+        elif method == "ossutil":
             bucket = env.get(self.bucket_env, "").strip()
             if not bucket:
                 raise FetchBlocked(f"{self.bucket_env} is not set; refusing to guess an OSS bucket")

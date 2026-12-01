@@ -111,6 +111,16 @@ class ResolutionTests(unittest.TestCase):
         path = self.assets.resolve("demo-tool", self.root / "material", self.root / "cache")
         self.assertIn("cache", str(path))
 
+    def test_material_wins_when_asset_declares_material_first(self):
+        raw = base_manifest(self.root, self.payload)
+        raw["assets"][0]["source_precedence"] = "material-first"
+        self.manifest.write_text(json.dumps(raw), encoding="utf-8")
+        (self.root / "cache" / "tools" / "demo").mkdir(parents=True)
+        (self.root / "cache" / "tools" / "demo" / "tool.bin").write_bytes(self.payload)
+        assets = Assets(self.manifest)
+        path = assets.resolve("demo-tool", self.root / "material", self.root / "cache")
+        self.assertIn("material", str(path))
+
     def test_missing_asset_reports_the_searched_paths(self):
         report = self.assets.verify("demo-tool", self.root / "nowhere", None)
         self.assertFalse(report["exists"])

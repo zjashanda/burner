@@ -45,12 +45,12 @@
       "bytes": 83968,
       "sha256": "4bfdf6800b32dc9fa7ed5e17f039dc1ea4a7f049c25acfc98f83e3dcfcf197bb",
       "oss": {
-        "key": "pending-upload/csk6-uart-burn-tool/1.0.5/Uart_Burn_Tool.exe",
+        "key": "noahsark/assets/csk6/uart-burn-tool/1.0.5/Uart_Burn_Tool.exe",
         "object": "Uart_Burn_Tool.exe",
-        "download": "local-only",
-        "pending_upload": true,
-        "note": "随 V40.1.11 固件包分发，节点侧解包即得；尚未上传 8090/OSS，不构造猜测 URL"
+        "download": "public-http",
+        "url": "https://listenai-test-internal.oss-cn-beijing.aliyuncs.com/noahsark/assets/csk6/uart-burn-tool/1.0.5/Uart_Burn_Tool.exe"
       },
+      "source_precedence": "material-first",
       "install": {
         "material_rel": "csk6/V40.1.11_20261119094552/CSK/Uart_Burn_Tool.exe",
         "cache_rel": "tools/csk6/uart-burn-tool/1.0.5/Uart_Burn_Tool.exe"
@@ -137,11 +137,10 @@
       "bytes": 38827193,
       "sha256": "b70eca75db330e801ef6c66fdac33f645e687501a92a48dd7d83b96a69563154",
       "oss": {
-        "key": "pending-upload/csk6-v40.1.11/V40.1.11_20261119094552.7z",
+        "key": "noahsark/assets/csk6/firmware/V40.1.11/V40.1.11_20261119094552.7z",
         "object": "V40.1.11_20261119094552.7z",
-        "download": "local-only",
-        "pending_upload": true,
-        "note": "尚未取得可下载位置：优先由节点侧上传 8090 artifacts 后改成 ark-storage URI，再改 download=storage-http；在此之前 fetch 一律 FetchBlocked，不构造猜测 URL"
+        "download": "public-http",
+        "url": "https://listenai-test-internal.oss-cn-beijing.aliyuncs.com/noahsark/assets/csk6/firmware/V40.1.11/V40.1.11_20261119094552.7z"
       },
       "install": {
         "material_rel": "csk6/V40.1.11_20261119094552.7z"
@@ -162,11 +161,10 @@
       "bytes": 16777216,
       "sha256": "db0a618d570bcf258a47a011de735d25dcb2745c30bd741a73a25b7ff0362f6d",
       "oss": {
-        "key": "pending-upload/csk6-v40.1.11/fw.img",
+        "key": "noahsark/assets/csk6/firmware/V40.1.11/fw.img",
         "object": "fw.img",
-        "download": "local-only",
-        "pending_upload": true,
-        "note": "由 csk6-v40.1.11-package 解包得到（CSK/fw.img）；尚未上传 8090，不构造猜测 URL"
+        "download": "public-http",
+        "url": "https://listenai-test-internal.oss-cn-beijing.aliyuncs.com/noahsark/assets/csk6/firmware/V40.1.11/fw.img"
       },
       "install": {
         "material_rel": "csk6/V40.1.11_20261119094552/CSK/fw.img"
@@ -187,11 +185,10 @@
       "bytes": 3659152,
       "sha256": "d973c3c7ae6133228930d59e298d8db73cdc9185699f796d07cf0ccba4b8e8a2",
       "oss": {
-        "key": "pending-upload/hisi-ws63-v40.1.11/ws63-liteos-app_all.fwpkg",
+        "key": "noahsark/assets/hisi/firmware/V40.1.11/ws63-liteos-app_all.fwpkg",
         "object": "ws63-liteos-app_all.fwpkg",
-        "download": "local-only",
-        "pending_upload": true,
-        "note": "由 csk6-v40.1.11-package 解包得到（HISI/ws63-liteos-app_all.fwpkg）；尚未上传 8090"
+        "download": "public-http",
+        "url": "https://listenai-test-internal.oss-cn-beijing.aliyuncs.com/noahsark/assets/hisi/firmware/V40.1.11/ws63-liteos-app_all.fwpkg"
       },
       "install": {
         "material_rel": "csk6/V40.1.11_20261119094552/HISI/ws63-liteos-app_all.fwpkg"
