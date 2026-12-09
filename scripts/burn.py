@@ -171,6 +171,9 @@ def _guard_write(profile: Profile, steps: list[str], plan: list[str], commission
 
 
 def main(argv: list[str] | None = None) -> int:
+    if sys.version_info < (3, 10):
+        print("burner: Python 3.10+ is required; Python 3.9 is unsupported", file=sys.stderr)
+        return EXIT_USAGE
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
         sys.stderr.reconfigure(encoding="utf-8", errors="replace")

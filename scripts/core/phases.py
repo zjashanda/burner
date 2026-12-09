@@ -361,15 +361,19 @@ def _burn_hisi(ctx: dict, chip) -> dict:
             opt_path, opt_text, opt_encoding, opt_sha256 = str(newest), text, encoding, raw_sha256
             saw_success = any(token in text for token in success_tokens)
             saw_failure = any(token in text for token in failure_tokens)
-        time.sleep(2.0)
+        time.sleep(0.5)
     tool_exit = proc.poll()
+    timed_out = tool_exit is None
     if tool_exit is None:
-        proc.kill()
-        proc.wait()
+        proc.terminate()
+        try:
+            proc.wait(timeout=5.0)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
 
-    # BurnTool can create optLog before writing partition results. Re-read it
-    # after process termination so a partial file can never be mistaken for a
-    # complete programming record.
+    # BurnTool can create optLog before writing partition results. Re-read only
+    # after process termination so a partial file is never graded as complete.
     fresh = [item for item in opt_dir.glob("optLog_*.txt") if item.name not in before] if opt_dir.is_dir() else []
     if fresh:
         newest = max(fresh, key=lambda item: item.stat().st_mtime)
@@ -406,7 +410,8 @@ def _burn_hisi(ctx: dict, chip) -> dict:
               "optlog_present": bool(opt_path),
               "optlog_hash_recorded": bool(opt_sha256),
               "tool_log_clean": optlog_checks["checks"]["tool_log_clean"] if optlog_checks else False,
-              "power_receipts": receipts_ok}
+              "power_receipts": receipts_ok,
+              "tool_completed_within_timeout": not timed_out}
     ok = all(checks.values())
     opt_file = Path(opt_path) if opt_path else None
     return {
@@ -415,6 +420,7 @@ def _burn_hisi(ctx: dict, chip) -> dict:
         "cmd": [Path(argv[0]).name] + argv[1:], "tool_log": str(tool_log),
         "optlog": opt_path, "optlog_tail": opt_text[-1200:], "optlog_encoding": opt_encoding,
         "optlog_sha256": opt_sha256, "tool_exit": tool_exit,
+        "tool_timed_out": timed_out,
         "optlog_bytes": opt_file.stat().st_size if opt_file is not None and opt_file.is_file() else None,
         "optlog_sha256": sha256_file(opt_file) if opt_file is not None and opt_file.is_file() else None,
         "signal_baud": burn.get("signal_baud"), "chip_type": burn.get("chip_type"),

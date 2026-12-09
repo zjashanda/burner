@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from core.contract import decode_text_candidates  # noqa: E402
@@ -63,6 +64,12 @@ class HisiOptlogTests(unittest.TestCase):
         self.assertTrue(any("烧写完成成功" in text for _, text in candidates))
         result = self.grade(raw)
         self.assertEqual(result["raw_sha256"], hashlib.sha256(raw).hexdigest())
+
+    def test_python_39_fails_fast_with_documented_minimum(self):
+        from burn import main
+        with mock.patch("burn.sys.version_info", (3, 9, 13)):
+            self.assertEqual(main(["plan", "--profile", str(self.root / "missing.json"),
+                                   "--run-dir", str(self.root / "run")]), 2)
 
 
 if __name__ == "__main__":
