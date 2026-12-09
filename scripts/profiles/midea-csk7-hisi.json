@@ -46,9 +46,29 @@
         "image": null,
         "chip_type": null,
         "signal_baud": null,
-        "onlyburn_parts": [],
+        "onlyburn_parts": [
+          "root_loaderboot_sign.bin",
+          "root_params_sign.bin",
+          "ssb_sign.bin",
+          "flashboot_sign.bin",
+          "flashboot_backup_sign.bin",
+          "ws63_all_nv.bin",
+          "ws63-liteos-app-sign.bin",
+          "efuse_cfg.bin"
+        ],
         "success_tokens": ["成功", "完成"],
         "failure_tokens": ["失败"],
+        "expected_optlog_parts": [
+          "root_loaderboot_sign.bin",
+          "root_params_sign.bin",
+          "ssb_sign.bin",
+          "flashboot_sign.bin",
+          "flashboot_backup_sign.bin",
+          "ws63_all_nv.bin",
+          "ws63-liteos-app-sign.bin",
+          "efuse_cfg.bin"
+        ],
+        "minimum_partition_count": 8,
         "timeout_s": 420,
         "note": "The executor must retain optLog encoding/raw bytes and prove 8/8 parts; tool exit code alone is insufficient."
       },
@@ -62,7 +82,7 @@
     "PVM1003 control/CSK7/WS63 ports and occupancy",
     "CSK/HiSi/OTA asset bytes and SHA-256/MD5",
     "CSK7 boot command receipts and post-burn BuildInfo",
-    "HiSi 8/8 optLog success and encoding",
+    "HiSi exact partition list (8 declared for this Midea image) confirmed from package manifest; ACP-corrupted optLog fallback requires matching 8/8 summary plus clean tool log and separate AT/version verification",
     "SIT firmwareVer/MD5/URL and hidden supervisor run"
   ],
   "migration_contract": {

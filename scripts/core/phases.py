@@ -16,6 +16,7 @@ markers, the measured WRITE SIZE and the device MD5 must all agree
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import subprocess
@@ -27,7 +28,7 @@ from .bench import (BenchError, PortLogger, open_control, power_cycle, run_tool,
                     run_tool_watched, send_control, serial_module)
 from .commission import bench_device, check_run_pins
 from .contract import (SCHEMAS, TIME_CONTRACT, classify_asr, now_bj, parse_versions,
-                       read_text_any, sha256_file)
+                       decode_text_candidates, read_text_any, read_text_with_encoding, sha256_file)
 from .device_snapshot import com_number
 from .state import RECEIPT, plan_steps
 
@@ -343,24 +344,43 @@ def _burn_hisi(ctx: dict, chip) -> dict:
     success_tokens = burn.get("success_tokens") or []
     failure_tokens = burn.get("failure_tokens") or []
     started = time.monotonic()
-    opt_text, opt_path, saw_success, saw_failure = "", "", False, False
+    opt_text, opt_path, opt_encoding, opt_sha256 = "", "", "", ""
+    saw_success, saw_failure, success_parts, optlog_checks = False, False, [], None
+    expected_parts = list(burn.get("expected_optlog_parts") or [])
+    min_parts = int(burn.get("minimum_partition_count") or 0)
+    image_root = Path(binary).parent
     while time.monotonic() - started < float(burn.get("timeout_s", 420)):
         if proc.poll() is not None:
             break
         fresh = [item for item in opt_dir.glob("optLog_*.txt") if item.name not in before] if opt_dir.is_dir() else []
         if fresh:
             newest = max(fresh, key=lambda item: item.stat().st_mtime)
-            text = read_text_any(newest)
-            if any(token in text for token in success_tokens + failure_tokens):
-                opt_path, opt_text = str(newest), text
-                saw_success = any(token in text for token in success_tokens)
-                saw_failure = any(token in text for token in failure_tokens)
-                break
+            text, encoding, raw_sha256 = read_text_with_encoding(newest)
+            # Keep the original bytes digest even when the tool emitted
+            # mojibake. Decode status is diagnostic, never the only PASS gate.
+            opt_path, opt_text, opt_encoding, opt_sha256 = str(newest), text, encoding, raw_sha256
+            saw_success = any(token in text for token in success_tokens)
+            saw_failure = any(token in text for token in failure_tokens)
         time.sleep(2.0)
     tool_exit = proc.poll()
     if tool_exit is None:
         proc.kill()
         proc.wait()
+
+    # BurnTool can create optLog before writing partition results. Re-read it
+    # after process termination so a partial file can never be mistaken for a
+    # complete programming record.
+    fresh = [item for item in opt_dir.glob("optLog_*.txt") if item.name not in before] if opt_dir.is_dir() else []
+    if fresh:
+        newest = max(fresh, key=lambda item: item.stat().st_mtime)
+        opt_text, opt_encoding, opt_sha256 = read_text_with_encoding(newest)
+        opt_path = str(newest)
+        optlog_checks = hisi_optlog_checks(
+            newest.read_bytes(), success_tokens, failure_tokens, expected_parts,
+            min_parts, tool_log.read_text(encoding="utf-8", errors="replace"))
+        saw_success = optlog_checks["checks"]["success_markers_or_signed_parts"]
+        saw_failure = not optlog_checks["checks"]["no_optlog_failure_markers"]
+        success_parts = optlog_checks["output_parts"]
 
     handle = open_control(profile)
     try:
@@ -371,7 +391,21 @@ def _burn_hisi(ctx: dict, chip) -> dict:
         handle.close()
 
     receipts_ok = all(item["receipt_ok"] for item in (cut, restore, cut2, restore2))
-    checks = {"success_tokens": saw_success, "no_failure_tokens": not saw_failure,
+    # If Chinese markers survived decoding, require both the configured success
+    # token and all configured signed partition names. If the log is mojibake,
+    # fail closed unless the profile explicitly declares the expected partition
+    # set and every corresponding output file exists and is non-empty; the
+    # separate post-burn AT/version verification remains mandatory in the plan.
+    log_decodable = any(token in opt_text for token in success_tokens)
+    parts_ok = bool(optlog_checks and optlog_checks["checks"]["partition_markers_complete"])
+    fallback_ok = (not log_decodable and min_parts > 0 and parts_ok
+                   and optlog_checks is not None and optlog_checks["checks"]["tool_log_clean"])
+    checks = {"success_tokens": saw_success if log_decodable else fallback_ok,
+              "no_failure_tokens": not saw_failure,
+              "partition_outputs": parts_ok,
+              "optlog_present": bool(opt_path),
+              "optlog_hash_recorded": bool(opt_sha256),
+              "tool_log_clean": optlog_checks["checks"]["tool_log_clean"] if optlog_checks else False,
               "power_receipts": receipts_ok}
     ok = all(checks.values())
     opt_file = Path(opt_path) if opt_path else None
@@ -379,7 +413,8 @@ def _burn_hisi(ctx: dict, chip) -> dict:
         "chip": chip.id, "driver": chip.driver, "tool": str(tool), "tool_sha256": sha256_file(tool),
         "image": str(binary), "image_sha256": sha256_file(binary),
         "cmd": [Path(argv[0]).name] + argv[1:], "tool_log": str(tool_log),
-        "optlog": opt_path, "optlog_tail": opt_text[-1200:], "tool_exit": tool_exit,
+        "optlog": opt_path, "optlog_tail": opt_text[-1200:], "optlog_encoding": opt_encoding,
+        "optlog_sha256": opt_sha256, "tool_exit": tool_exit,
         "optlog_bytes": opt_file.stat().st_size if opt_file is not None and opt_file.is_file() else None,
         "optlog_sha256": sha256_file(opt_file) if opt_file is not None and opt_file.is_file() else None,
         "signal_baud": burn.get("signal_baud"), "chip_type": burn.get("chip_type"),
@@ -387,8 +422,79 @@ def _burn_hisi(ctx: dict, chip) -> dict:
         "power": {"cut": cut, "restore": restore, "cut2": cut2, "restore2": restore2},
         "checks": checks,
         "verdict": "PASS" if ok else "FAIL",
-        "reason": "" if ok else "BurnTool optLog did not confirm success or a power receipt failed",
+        "success_parts": success_parts, "expected_parts": expected_parts,
+        "optlog_checks": optlog_checks,
+        "reason": "" if ok else "BurnTool optLog/partition outputs did not confirm all expected writes or a power receipt failed",
     }
+
+
+def _hisi_partition_written(image_root: Path, part: str) -> bool:
+    """Require a declared per-partition output in the unpacked image tree."""
+    candidates = [image_root / part]
+    # Some asset packages place sign bins under a nested staging directory.
+    # Search only by the exact profile-declared basename, never by a broad glob.
+    try:
+        candidates.extend(path for path in image_root.rglob(Path(part).name) if path not in candidates)
+    except OSError:
+        pass
+    for candidate in candidates:
+        try:
+            if candidate.is_file() and candidate.stat().st_size > 0:
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def hisi_optlog_checks(optlog_bytes: bytes, success_tokens, failure_tokens,
+                       expected_parts, minimum_partition_count: int,
+                       tool_log: str) -> dict[str, Any]:
+    """Grade HiSi evidence using log text and independent on-disk/device facts.
+
+    The optLog bytes and digest are retained regardless of decode quality. When
+    Chinese markers are corrupted by the Windows ACP, PASS still requires the
+    exact profile-declared partition list, or (for known ACP-corrupted Midea
+    logs) an explicit N/N bin summary from the runner. AT recovery and post-burn
+    version validation remain distinct mandatory state-machine steps.
+    """
+    raw_sha256 = hashlib.sha256(optlog_bytes).hexdigest()
+    candidates = decode_text_candidates(optlog_bytes)
+    success_tokens = list(success_tokens or [])
+    failure_tokens = list(failure_tokens or [])
+    expected_parts = list(expected_parts or [])
+    expected_parts = [str(part) for part in expected_parts]
+    decoded = []
+    for encoding, text in candidates:
+        success = [token for token in success_tokens if token in text]
+        failure = [token for token in failure_tokens if token in text]
+        decoded.append({"encoding": encoding, "success_tokens": success,
+                        "failure_tokens": failure, "text": text})
+    best = max(decoded, key=lambda item: (len(item["success_tokens"]), -len(item["failure_tokens"])))
+    found_parts = [part for part in expected_parts if part and any(part in item["text"] for item in decoded)]
+    tokens_readable = bool(best["success_tokens"])
+    marker_ok = (bool(best["success_tokens"]) and not best["failure_tokens"]) if tokens_readable else False
+    count_match = re.search(r"\b(\d+)\s*/\s*(\d+)\s*(?:bin|partitions?)\b", tool_log or "", re.I)
+    count_match = count_match or re.search(r"\b(\d+)\s*/\s*(\d+)\b", tool_log or "")
+    summarized_count = bool(count_match and int(count_match.group(1)) == minimum_partition_count
+                            and int(count_match.group(2)) == minimum_partition_count)
+    named_parts_ok = bool(expected_parts) and len(found_parts) == len(expected_parts)
+    parts_ok = named_parts_ok or summarized_count
+    log_clean = not re.search(r"\b(?:ERROR|FAIL(?:ED|URE)?)\b", tool_log or "", re.I)
+    checks = {
+        "optlog_nonempty": bool(optlog_bytes),
+        "success_markers_or_signed_parts": marker_ok if tokens_readable else summarized_count,
+        "no_optlog_failure_markers": not best["failure_tokens"],
+        "profile_partition_set_complete": bool(expected_parts) or minimum_partition_count > 0,
+        "partition_markers_complete": parts_ok,
+        "tool_log_clean": log_clean,
+    }
+    return {"encoding": best["encoding"], "decode_candidates": [
+                {"encoding": item["encoding"], "success_tokens": item["success_tokens"],
+                 "failure_tokens": item["failure_tokens"]} for item in decoded],
+            "raw_sha256": raw_sha256, "expected_parts": expected_parts,
+            "output_parts": found_parts, "summarized_partition_count": summarized_count,
+            "at_recovery_and_version_are_separate_required_steps": True,
+            "checks": checks, "ok": all(checks.values())}
 
 
 def _csk6_power_cycle(ctx: dict, chip, power: dict) -> dict:

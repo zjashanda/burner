@@ -155,6 +155,41 @@ def read_text_any(path: Path) -> str:
     return data.decode("utf-8", "replace")
 
 
+def decode_text_candidates(data: bytes) -> list[tuple[str, str]]:
+    """Decode logs without discarding the original bytes at the call site.
+
+    GB18030 preserves the Chinese BurnTool markers used by older optLog
+    writers. CP1252 is a final lossless one-byte view for corrupted node logs;
+    it is not, by itself, evidence of successful programming.
+    """
+    candidates: list[tuple[str, str]] = []
+    for encoding in ("utf-8-sig", "gb18030", "cp1252"):
+        try:
+            text = data.decode(encoding)
+        except (UnicodeDecodeError, LookupError):
+            continue
+        if all(text != candidate for _, candidate in candidates):
+            candidates.append((encoding, text))
+    if not candidates:
+        candidates.append(("utf-8-replace", data.decode("utf-8", "replace")))
+    return candidates
+
+
+def read_text_with_encoding(path: Path) -> tuple[str, str, str]:
+    """Return decoded text, chosen encoding and SHA-256 of untouched bytes."""
+    data = Path(path).read_bytes()
+    candidates = decode_text_candidates(data)
+    # Prefer text containing printable non-ASCII characters: UTF-8 may decode
+    # cleanly while still producing mojibake for legacy GBK/ACP log files.
+    def score(item: tuple[str, str]) -> tuple[int, int]:
+        encoding, text = item
+        chinese = sum("\u3400" <= char <= "\u9fff" for char in text)
+        preference = {"gb18030": 3, "utf-8-sig": 2, "cp1252": 1}.get(encoding, 0)
+        return chinese, preference
+    encoding, text = max(candidates, key=score)
+    return text, encoding, hashlib.sha256(data).hexdigest()
+
+
 def parse_versions(lines: list[str]) -> dict[str, str]:
     found: dict[str, str] = {}
     for line in lines:
