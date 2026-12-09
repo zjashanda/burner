@@ -264,24 +264,53 @@ def _burn_venusa(ctx: dict, chip) -> dict:
     image = ctx["assets"].resolve(chip.image_asset, ctx.get("material_dir"), ctx.get("cache_dir"))
     check_run_pins(profile, ctx.get("commissioning"), chip, tool, image)
     burn = chip.burn
-    argv = [str(tool), "-b", str(chip.transport["burn_baud"]), "-p", str(chip.transport["burn_port"]),
-            "-f", str(image)] + [str(item) for item in burn.get("tool_args") or []] + \
-           ["-a", str(burn.get("image_addr"))]
+    argv = venusa_argv(tool, chip, image)
     result = run_tool(argv, Path(tool).parent, float(burn.get("timeout_s", 600)))
-    markers = {marker: _marker_present(marker, result["output"]) for marker in burn.get("success_markers") or []}
+    checks = venusa_burn_checks(chip.burn, image, result["output"], result["rc"])
+    markers = checks["markers"]
     log_path = Path(ctx["run_dir"]) / "tool_logs" / f"tool_{chip.id}.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)
     log_path.write_text(result["output"], encoding="utf-8", newline="\n")
-    ok = result["rc"] == 0 and bool(markers) and all(markers.values())
+    ok = checks["ok"]
     return {
         "chip": chip.id, "driver": chip.driver, "tool": str(tool), "tool_sha256": sha256_file(tool),
         "image": str(image), "image_sha256": sha256_file(image), "image_addr": burn.get("image_addr"),
         "burn_port": chip.transport["burn_port"], "burn_baud": chip.transport["burn_baud"],
         "tool_result": {key: result[key] for key in ("cmd", "rc", "elapsed_s")},
-        "tool_log": str(log_path), "markers": markers,
+        "tool_log": str(log_path), "markers": markers, "checks": checks["checks"],
         "verdict": "PASS" if ok else "FAIL",
         "reason": "" if ok else "tool exit/output markers did not confirm a successful flash",
     }
+
+
+def venusa_argv(tool: Path | str, chip, image: Path | str) -> list[str]:
+    """Build Uart_Burn_Tool argv; Intel HEX embeds offsets and forbids -a."""
+    burn = chip.burn
+    args = [str(item) for item in burn.get("tool_args") or []]
+    args = [item for item in args if item not in {"-s", "--start"}]
+    argv = [str(tool), "-s", "-b", str(chip.transport["burn_baud"]),
+            "-p", str(chip.transport["burn_port"]), "-f", str(image)] + args
+    suffix = Path(image).suffix.lower()
+    if suffix == ".img" and burn.get("image_addr"):
+        argv.extend(["-a", str(burn["image_addr"])])
+    return argv
+
+
+def venusa_burn_checks(burn: dict, image: Path | str, output: str, rc: int) -> dict[str, Any]:
+    """Grade tool status, error text and every required marker independently."""
+    text = output or ""
+    markers = {marker: _marker_present(marker, text) for marker in burn.get("success_markers") or []}
+    error_patterns = burn.get("failure_markers") or [r"\bERROR\b", r"\bFAIL(?:ED|URE)?\b", r"DOES NOT SUPPORT"]
+    errors = {pattern: bool(re.search(pattern, text, re.I)) for pattern in error_patterns}
+    errors["hex_address_rejected"] = Path(image).suffix.lower() == ".hex" and bool(
+        re.search(r"HEX INPUT DOES NOT SUPPORT\s+-a(?:/--address)?", text, re.I))
+    checks = {
+        "exit_zero": rc == 0,
+        "all_markers": bool(markers) and all(markers.values()),
+        "no_error_output": not any(errors.values()),
+    }
+    return {"image_format": Path(image).suffix.lower(), "markers": markers,
+            "errors": errors, "checks": checks, "ok": all(checks.values())}
 
 
 def _burn_hisi(ctx: dict, chip) -> dict:
