@@ -42,6 +42,22 @@ def strings(value) -> list[str]:
 
 
 class ProfileGuardTests(unittest.TestCase):
+    def test_optional_csk7_rom_marker_gate_requires_complete_markers(self):
+        raw = load(TCL)
+        raw["chips"][0]["require_rom_marker"] = True
+        path = write_variant(raw)
+        try:
+            with self.assertRaisesRegex(ProfileError, "ROM/MD5/FLASH"):
+                Profile(path)
+        finally:
+            path.unlink()
+        raw["chips"][0]["burn"]["success_markers"].insert(0, "CONNECT WITH ROM SUCCESS")
+        path = write_variant(raw)
+        try:
+            self.assertEqual(Profile(path).chips[0].driver, "venusa-uart")
+        finally:
+            path.unlink()
+
     def test_missing_profile_is_refused(self):
         with self.assertRaises(ProfileError) as ctx:
             Profile(Path("does-not-exist.json"))

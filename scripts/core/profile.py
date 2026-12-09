@@ -196,6 +196,10 @@ class Chip:
                 raise ProfileError(f"{where}.burn.image_addr must be 0x... for venusa-uart")
             if not self.burn.get("success_markers"):
                 raise ProfileError(f"{where}.burn.success_markers must list the tool success lines")
+            if "CSK7" in self.chip.upper() and self.raw.get("require_rom_marker"):
+                required = {"CONNECT WITH ROM SUCCESS", "MD5 CHECK SUCCESS", "FLASH DOWNLOAD SUCCESS"}
+                if not required.issubset(set(self.burn["success_markers"])):
+                    raise ProfileError(f"{where}.burn.success_markers missing CSK7 ROM/MD5/FLASH evidence")
         elif self.driver == "hisi-burntool":
             _need(self.burn, "chip_type", f"{where}.burn")
             _need(self.burn, "signal_baud", f"{where}.burn")

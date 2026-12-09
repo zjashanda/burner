@@ -268,7 +268,7 @@ def _burn_venusa(ctx: dict, chip) -> dict:
             "-f", str(image)] + [str(item) for item in burn.get("tool_args") or []] + \
            ["-a", str(burn.get("image_addr"))]
     result = run_tool(argv, Path(tool).parent, float(burn.get("timeout_s", 600)))
-    markers = {marker: marker in result["output"] for marker in burn.get("success_markers") or []}
+    markers = {marker: _marker_present(marker, result["output"]) for marker in burn.get("success_markers") or []}
     log_path = Path(ctx["run_dir"]) / "tool_logs" / f"tool_{chip.id}.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)
     log_path.write_text(result["output"], encoding="utf-8", newline="\n")

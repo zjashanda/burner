@@ -1,0 +1,74 @@
+{
+  "schema": "burner-profile/v1",
+  "name": "midea-csk7-hisi",
+  "node": "pvm1003",
+  "board_family": "midea",
+  "board": "Midea VenusA CSK7 + HI3863/WS63",
+  "status": "draft",
+  "time_contract": "beijing-no-offset",
+  "verified": null,
+  "preflight_window_s": 6,
+  "control": {
+    "kind": "serial-relay",
+    "port": "COM0",
+    "baud": 1,
+    "line_ending": "crlf",
+    "commands": {"power_cut": "REPLACE_FROM_DEVICE_IO", "power_restore": "REPLACE_FROM_DEVICE_IO", "strap_on": "REPLACE_FROM_DEVICE_IO", "strap_off": "REPLACE_FROM_DEVICE_IO"},
+    "timing": {"strap_release": "before_burn"},
+    "receipt_tokens": {},
+    "note": "Populate only from the current device-io role map and approved PVM1003 preflight; never copy COM/PDU values from LING-160."
+  },
+  "chips": [
+    {
+      "id": "venusa",
+      "chip": "CSK7 / VenusA",
+      "boot": {"required": true, "method": "control-strap"},
+      "transport": {"log_port": "COM0", "log_baud": 1, "burn_port": "COM0", "burn_baud": 1},
+      "burn": {
+        "driver": "venusa-uart",
+        "tool": null,
+        "image": null,
+        "image_addr": "0x0",
+        "success_markers": ["CONNECT WITH ROM SUCCESS", "MD5 CHECK SUCCESS", "FLASH DOWNLOAD SUCCESS"],
+        "timeout_s": 600
+      },
+      "verify": {"version_key": "csk_app", "require_keys": ["csk_app"], "expect": null, "window_s": null},
+      "recover": {"required": false}
+    },
+    {
+      "id": "hisi",
+      "chip": "HI3863 / WS63",
+      "boot": {"required": false},
+      "transport": {"log_port": "COM0", "log_baud": 1, "burn_port": "0"},
+      "burn": {
+        "driver": "hisi-burntool",
+        "tool": null,
+        "image": null,
+        "chip_type": null,
+        "signal_baud": null,
+        "onlyburn_parts": [],
+        "success_tokens": ["成功", "完成"],
+        "failure_tokens": ["失败"],
+        "timeout_s": 420,
+        "note": "The executor must retain optLog encoding/raw bytes and prove 8/8 parts; tool exit code alone is insufficient."
+      },
+      "verify": {"version_key": "hisi_sys_ver", "require_keys": ["hisi_sys_ver"], "expect": null, "window_s": null},
+      "recover": {"required": false}
+    }
+  ],
+  "result": {"phase_schema": "burner-phase/v1", "receipt_schema": "burner-receipt/v1"},
+  "measurement_required": [
+    "current device-io role map and physical board identity",
+    "PVM1003 control/CSK7/WS63 ports and occupancy",
+    "CSK/HiSi/OTA asset bytes and SHA-256/MD5",
+    "CSK7 boot command receipts and post-burn BuildInfo",
+    "HiSi 8/8 optLog success and encoding",
+    "SIT firmwareVer/MD5/URL and hidden supervisor run"
+  ],
+  "migration_contract": {
+    "device_io_roles": ["control", "csk", "ws63"],
+    "ota_scenario": ["-t", "OTALOOP", "-b", "5", "-e", "sit"],
+    "required_live_facts": ["device_id", "sn", "asset_hashes", "cloud_firmware_ver", "cloud_md5", "cloud_url", "supervisor_run_id"],
+    "stop_on": ["ambiguous_role", "occupied_port", "asset_mismatch", "cloud_mismatch", "missing_burn_marker", "missing_optlog_8_of_8", "missing_ota_success_chain"]
+  }
+}
