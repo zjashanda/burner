@@ -38,7 +38,8 @@ def _step_receipt(ctx: dict, step: str, receipt: dict) -> Path:
     path = Path(ctx["run_dir"]) / "steps" / f"{name}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = {"schema": SCHEMAS["phase"], "step": step, "at": now_bj(), **receipt}
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    with path.open("w", encoding="utf-8", newline="\n") as handle:
+        handle.write(json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
     return path
 
 
@@ -271,7 +272,8 @@ def _burn_venusa(ctx: dict, chip) -> dict:
     markers = checks["markers"]
     log_path = Path(ctx["run_dir"]) / "tool_logs" / f"tool_{chip.id}.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)
-    log_path.write_text(result["output"], encoding="utf-8", newline="\n")
+    with log_path.open("w", encoding="utf-8", newline="\n") as handle:
+        handle.write(result["output"])
     ok = checks["ok"]
     return {
         "chip": chip.id, "driver": chip.driver, "tool": str(tool), "tool_sha256": sha256_file(tool),
@@ -556,7 +558,8 @@ def _burn_csk6_tool(ctx: dict, chip, argv: list[str], tool: Path, burn: dict,
     if pre_cycle:
         power["timeline"] = timeline
     log_path.parent.mkdir(parents=True, exist_ok=True)
-    log_path.write_text(result["output"], encoding="utf-8", newline="\n")
+    with log_path.open("w", encoding="utf-8", newline="\n") as handle:
+        handle.write(result["output"])
     return result, power, timing
 
 
@@ -917,5 +920,6 @@ def safe_recover(ctx: dict, reason: str) -> dict:
     path = Path(ctx["run_dir"]) / "recover" / "safe-recover.json"
     payload = {"started_at": started, "reason": reason, "command": record, "ok": record["receipt_ok"]}
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    with path.open("w", encoding="utf-8", newline="\n") as handle:
+        handle.write(json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
     return payload

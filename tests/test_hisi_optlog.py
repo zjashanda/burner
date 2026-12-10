@@ -65,9 +65,9 @@ class HisiOptlogTests(unittest.TestCase):
         result = self.grade(raw)
         self.assertEqual(result["raw_sha256"], hashlib.sha256(raw).hexdigest())
 
-    def test_python_39_fails_fast_with_documented_minimum(self):
+    def test_python_38_fails_fast_with_documented_minimum(self):
         from burn import main
-        with mock.patch("burn.sys.version_info", (3, 9, 13)):
+        with mock.patch("burn.sys.version_info", (3, 8, 20)):
             self.assertEqual(main(["plan", "--profile", str(self.root / "missing.json"),
                                    "--run-dir", str(self.root / "run")]), 2)
 

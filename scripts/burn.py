@@ -158,7 +158,8 @@ def _execute_step(ctx: dict, state: RunState, step: str) -> dict:
 def _write_receipt_file(ctx: dict, state: RunState, receipt: dict) -> Path:
     path = Path(ctx["run_dir"]) / "run.receipt.json"
     payload = {"schema": SCHEMAS["receipt"], **receipt}
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    with path.open("w", encoding="utf-8", newline="\n") as handle:
+        handle.write(json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
     return path
 
 
@@ -171,8 +172,8 @@ def _guard_write(profile: Profile, steps: list[str], plan: list[str], commission
 
 
 def main(argv: list[str] | None = None) -> int:
-    if sys.version_info < (3, 10):
-        print("burner: Python 3.10+ is required; Python 3.9 is unsupported", file=sys.stderr)
+    if sys.version_info < (3, 9):
+        print("burner: Python 3.9+ is required", file=sys.stderr)
         return EXIT_USAGE
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")

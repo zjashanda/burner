@@ -583,7 +583,8 @@ def consume(profile: Profile, block: dict, run_dir: Path, stage: str = "write_st
     for key, value in (extra or {}).items():
         state[key] = value
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    with path.open("w", encoding="utf-8", newline="\n") as handle:
+        handle.write(json.dumps(state, ensure_ascii=False, indent=2) + "\n")
     return path
 
 
@@ -821,7 +822,8 @@ def _resources(run_dir: Path, burns: list[dict]) -> dict[str, Any]:
 def write_measurement(run_dir: Path, profile: Profile, block: dict, bench: dict | None = None) -> Path:
     payload = measurement_from_run(run_dir, profile, block, bench)
     path = Path(run_dir) / "commissioning.receipt.json"
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    with path.open("w", encoding="utf-8", newline="\n") as handle:
+        handle.write(json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
     return path
 
 
@@ -973,7 +975,8 @@ def promote_profile(profile_path: Path, measurement_path: Path, out_path: Path) 
 
     dest = Path(out_path)
     staged = dest.with_name(dest.name + ".staged")
-    staged.write_text(json.dumps(raw, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    with staged.open("w", encoding="utf-8", newline="\n") as handle:
+        handle.write(json.dumps(raw, ensure_ascii=False, indent=2) + "\n")
     try:
         promoted = Profile(staged)  # the emitted file must pass every measured gate
     except ProfileError:
