@@ -17,7 +17,9 @@ markers, the measured WRITE SIZE and the device MD5 must all agree
 from __future__ import annotations
 
 import json
+import os
 import re
+import signal
 import subprocess
 import time
 from pathlib import Path
@@ -53,6 +55,10 @@ def version_matches(expected: str, got: str) -> bool:
     if not expected or not got:
         return False
     expected, got = expected.strip(), got.strip()
+    if expected == "*":
+        return bool(got)
+    if expected.endswith("*"):
+        return got.lower().startswith(expected[:-1].lower())
     if "/" in expected:
         return expected.lower() == got.lower()
     return got.split("/")[-1].lower() == expected.lower()
@@ -79,6 +85,10 @@ CSK6_MD5 = re.compile(r"\b(0x[0-9a-fA-F]{32})\b")
 #: default argv for the CSK6 Uart_Burn_Tool family; a profile may override it
 #: through ``burn.argv_template`` once the exact flags are measured.
 CSK6_ARGV_DEFAULT = ["-b", "{baud}", "-p", "{port}", "-f", "{image}", "-a", "{addr}"]
+#: default VenusA/CSK7 argv. The old T2A/T2B flow puts ``-s`` first, then the
+#: measured Uart_Burn_Tool flags and finally the image address; a profile that
+#: needs a different order writes ``burn.argv_template`` instead.
+VENUSA_ARGV_DEFAULT = ["-b", "{baud}", "-p", "{port}", "-f", "{image}", "-a", "{addr}"]
 
 
 def parse_write_size(text: str) -> int | None:
@@ -146,11 +156,10 @@ def _argv_drop_flag(args: list[str], flag: str) -> list[str]:
     return out
 
 
-def csk6_argv(tool: Path, chip, image: Path) -> list[str]:
+def _uart_argv(tool: Path, chip, image: Path, template: list[str]) -> list[str]:
     values = {"tool": str(tool), "baud": str(chip.transport["burn_baud"]),
               "port": str(chip.transport["burn_port"]), "image": str(image),
               "addr": str(chip.burn.get("image_addr"))}
-    template = chip.burn.get("argv_template") or CSK6_ARGV_DEFAULT
     try:
         args = [str(item).format(**values) for item in template]
     except (KeyError, IndexError, ValueError) as exc:
@@ -160,6 +169,20 @@ def csk6_argv(tool: Path, chip, image: Path) -> list[str]:
     if Path(image).suffix.lower() == ".hex":
         args = _argv_drop_flag(args, "-a")
     return [str(tool)] + args
+
+
+def venusa_argv(tool: Path, chip, image: Path) -> list[str]:
+    burn = chip.burn
+    template = burn.get("argv_template")
+    if not template:
+        template = (["-b", "{baud}", "-p", "{port}", "-f", "{image}"]
+                    + [str(item) for item in burn.get("tool_args") or []]
+                    + ["-a", "{addr}"])
+    return _uart_argv(tool, chip, image, template)
+
+
+def csk6_argv(tool: Path, chip, image: Path) -> list[str]:
+    return _uart_argv(tool, chip, image, chip.burn.get("argv_template") or CSK6_ARGV_DEFAULT)
 
 
 # ---------------------------------------------------------------- preflight
@@ -264,9 +287,7 @@ def _burn_venusa(ctx: dict, chip) -> dict:
     image = ctx["assets"].resolve(chip.image_asset, ctx.get("material_dir"), ctx.get("cache_dir"))
     check_run_pins(profile, ctx.get("commissioning"), chip, tool, image)
     burn = chip.burn
-    argv = [str(tool), "-b", str(chip.transport["burn_baud"]), "-p", str(chip.transport["burn_port"]),
-            "-f", str(image)] + [str(item) for item in burn.get("tool_args") or []] + \
-           ["-a", str(burn.get("image_addr"))]
+    argv = venusa_argv(tool, chip, image)
     result = run_tool(argv, Path(tool).parent, float(burn.get("timeout_s", 600)))
     markers = {marker: marker in result["output"] for marker in burn.get("success_markers") or []}
     log_path = Path(ctx["run_dir"]) / "tool_logs" / f"tool_{chip.id}.log"
@@ -277,11 +298,128 @@ def _burn_venusa(ctx: dict, chip) -> dict:
         "chip": chip.id, "driver": chip.driver, "tool": str(tool), "tool_sha256": sha256_file(tool),
         "image": str(image), "image_sha256": sha256_file(image), "image_addr": burn.get("image_addr"),
         "burn_port": chip.transport["burn_port"], "burn_baud": chip.transport["burn_baud"],
+        "cmd": [Path(argv[0]).name] + argv[1:],
         "tool_result": {key: result[key] for key in ("cmd", "rc", "elapsed_s")},
         "tool_log": str(log_path), "markers": markers,
         "verdict": "PASS" if ok else "FAIL",
         "reason": "" if ok else "tool exit/output markers did not confirm a successful flash",
     }
+
+
+OPT_RESULT = re.compile(r"烧写结果\s*[：:]\s*(成功|失败)")
+NUMBERED_PART = re.compile(r"(?m)^\s*\d+\.\s*([^\r\n]+?)\s*$")
+
+
+def optlog_last_result(text: str) -> tuple[str, int]:
+    """Return the last ``烧写结果`` value and how many attempts the log shows."""
+    matches = OPT_RESULT.findall(text or "")
+    return (matches[-1] if matches else ""), len(matches)
+
+
+def optlog_parts(text: str) -> list[str]:
+    """Parse the numbered partition list from the last ``烧写bin文件`` block.
+
+    BurnTool keeps retries in one optLog. The last block is the attempt that
+    decides the run; older blocks stay in the raw file but must not be mixed
+    into the current partition set.
+    """
+    position = (text or "").rfind("烧写bin文件")
+    if position < 0:
+        return []
+    tail = text[position:]
+    stops = [index for index in (tail.find("COM口"), tail.find("烧写结果")) if index >= 0]
+    section = tail[:min(stops)] if stops else tail
+    return [match.group(1).strip() for match in NUMBERED_PART.finditer(section)]
+
+
+def _last_token_position(text: str, tokens: list[str]) -> int:
+    positions = [text.rfind(token) for token in tokens if token and text.rfind(token) >= 0]
+    return max(positions) if positions else -1
+
+
+def hisi_burn_checks(burn: dict, opt_text: str, tool_exit: int | None,
+                     receipts_ok: bool, tool_terminated: bool = False) -> dict[str, Any]:
+    """Grade one HISI/BurnTool result from optLog plus power receipts.
+
+    The last result wins because BurnTool keeps retries in one log. A profile
+    may opt into the structural fallback for ACP-1252-garbled logs; that path
+    still requires the exact partition set, a clean tool stop and no failure
+    token. BurnTool normally keeps its window open after a successful write, so
+    the legacy flow sends Ctrl+C after the final result; an explicit stop is
+    therefore equivalent to exit 0 for the structural fallback.
+    """
+    success_tokens = burn.get("success_tokens") or []
+    failure_tokens = burn.get("failure_tokens") or []
+    grade_last = bool(burn.get("grade_last_result"))
+    success_pos = _last_token_position(opt_text, success_tokens)
+    failure_pos = _last_token_position(opt_text, failure_tokens)
+    if grade_last:
+        saw_success = success_pos >= 0 and success_pos > failure_pos
+        saw_failure = failure_pos > success_pos
+    else:
+        saw_success = success_pos >= 0
+        saw_failure = failure_pos >= 0
+    last_result, attempts = optlog_last_result(opt_text)
+    expected_parts = list(burn.get("onlyburn_parts") or [])
+    parts = optlog_parts(opt_text)
+    checks = {"success_tokens": saw_success, "no_failure_tokens": not saw_failure,
+              "power_receipts": receipts_ok}
+    if burn.get("require_parts"):
+        checks["onlyburn_parts"] = parts == expected_parts
+    structural_success = False
+    if burn.get("allow_structural_success") and not saw_success and not saw_failure:
+        structural_success = (bool(expected_parts) and parts == expected_parts
+                              and (tool_exit == 0 or (tool_exit is None and tool_terminated)))
+        checks["success_tokens"] = structural_success
+    return {"checks": checks, "structural_success": structural_success,
+            "last_result": last_result or None, "attempts": attempts,
+            "parts": parts, "expected_parts": expected_parts,
+            "ok": all(checks.values())}
+
+
+def _popen_group_kwargs() -> dict[str, Any]:
+    """Start BurnTool in its own group so Ctrl+C reaches only the tool."""
+    if os.name == "nt":
+        return {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}
+    return {}
+
+
+def _stop_tool(proc: subprocess.Popen, timeout_s: float = 10.0) -> dict[str, Any]:
+    """Stop a still-running BurnTool without treating a needed stop as failure.
+
+    The legacy T2B flow sends Ctrl+C as soon as the optLog contains the final
+    burn result. BurnTool may keep its window open otherwise, so the parent must
+    record that intentional stop separately from an unexpected tool crash.
+    """
+    if proc.poll() is not None:
+        return {"mode": "already_exited", "exit": proc.returncode, "terminated": False}
+    mode = "terminate"
+    try:
+        if os.name == "nt":
+            proc.send_signal(signal.CTRL_C_EVENT)
+            mode = "ctrl_c"
+        else:
+            proc.terminate()
+        try:
+            proc.wait(timeout=timeout_s)
+        except subprocess.TimeoutExpired:
+            proc.terminate()
+            mode += "+terminate"
+            try:
+                proc.wait(timeout=5.0)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5.0)
+                mode += "+kill"
+        return {"mode": mode, "exit": proc.returncode, "terminated": True}
+    except Exception as exc:  # noqa: BLE001 - stop failure is evidence, not a crash
+        try:
+            proc.kill()
+            proc.wait(timeout=5.0)
+        except Exception:  # noqa: BLE001
+            pass
+        return {"mode": mode + "+kill", "exit": proc.poll(), "terminated": True,
+                "error": f"{type(exc).__name__}: {exc}"}
 
 
 def _burn_hisi(ctx: dict, chip) -> dict:
@@ -291,7 +429,9 @@ def _burn_hisi(ctx: dict, chip) -> dict:
     check_run_pins(profile, ctx.get("commissioning"), chip, tool, binary)
     burn = chip.burn
     argv = [str(tool), f"-com:{com_number(chip.transport['burn_port'])}", f"-bin:{binary}",
-            f"-signalbaud:{burn.get('signal_baud')}", f"-chiptype:{burn.get('chip_type')}"]
+            f"-signalbaud:{burn.get('signal_baud')}"]
+    if burn.get("chip_type") not in (None, ""):
+        argv.append(f"-chiptype:{burn.get('chip_type')}")
     argv += [f"-onlyburn:{part}" for part in burn.get("onlyburn_parts") or []]
     out_dir = Path(ctx["run_dir"]) / "tool_logs"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -301,7 +441,8 @@ def _burn_hisi(ctx: dict, chip) -> dict:
 
     with tool_log.open("wb") as sink:
         proc = subprocess.Popen(argv, cwd=str(Path(tool).parent), stdout=sink,
-                                stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+                                stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                **_popen_group_kwargs())
     time.sleep(1.5)
     handle = open_control(profile)
     try:
@@ -313,8 +454,15 @@ def _burn_hisi(ctx: dict, chip) -> dict:
 
     success_tokens = burn.get("success_tokens") or []
     failure_tokens = burn.get("failure_tokens") or []
+    grade_last = bool(burn.get("grade_last_result"))
     started = time.monotonic()
-    opt_text, opt_path, saw_success, saw_failure = "", "", False, False
+    opt_text, opt_path = "", ""
+    tool_terminated = False
+    stop_info: dict[str, Any] | None = None
+    result_seen_at: float | None = None
+    parts_seen_at: float | None = None
+    failure_settle_s = float(burn.get("failure_settle_s", 12.0))
+    parts_settle_s = float(burn.get("parts_settle_s", 15.0))
     while time.monotonic() - started < float(burn.get("timeout_s", 420)):
         if proc.poll() is not None:
             break
@@ -322,16 +470,42 @@ def _burn_hisi(ctx: dict, chip) -> dict:
         if fresh:
             newest = max(fresh, key=lambda item: item.stat().st_mtime)
             text = read_text_any(newest)
-            if any(token in text for token in success_tokens + failure_tokens):
-                opt_path, opt_text = str(newest), text
-                saw_success = any(token in text for token in success_tokens)
-                saw_failure = any(token in text for token in failure_tokens)
-                break
-        time.sleep(2.0)
+            opt_path, opt_text = str(newest), text
+            last_result, _ = optlog_last_result(text)
+            if last_result:
+                # A terminal 烧写结果 line is the measured stop point. Success
+                # stops immediately; a failure is given a short retry window
+                # because BurnTool keeps earlier attempts in the same optLog.
+                if any(token in last_result for token in success_tokens) or not grade_last:
+                    break
+                if result_seen_at is None:
+                    result_seen_at = time.monotonic()
+                elif time.monotonic() - result_seen_at >= failure_settle_s:
+                    break
+            elif burn.get("allow_structural_success"):
+                # ACP-1252 sometimes garbles the result line but still writes the
+                # exact partition list. Wait for the list to stay complete and
+                # failure-free before stopping; never infer success from a
+                # single early line.
+                expected = list(burn.get("onlyburn_parts") or [])
+                failure_seen = any(token in text for token in failure_tokens)
+                if expected and optlog_parts(text) == expected and not failure_seen:
+                    if parts_seen_at is None:
+                        parts_seen_at = time.monotonic()
+                    elif time.monotonic() - parts_seen_at >= parts_settle_s:
+                        break
+                else:
+                    parts_seen_at = None
+        time.sleep(1.0)
     tool_exit = proc.poll()
     if tool_exit is None:
-        proc.kill()
-        proc.wait()
+        tool_terminated = True
+        stop_info = _stop_tool(proc)
+    if not opt_text and opt_dir.is_dir():
+        fresh = [item for item in opt_dir.glob("optLog_*.txt") if item.name not in before]
+        if fresh:
+            newest = max(fresh, key=lambda item: item.stat().st_mtime)
+            opt_path, opt_text = str(newest), read_text_any(newest)
 
     handle = open_control(profile)
     try:
@@ -342,17 +516,27 @@ def _burn_hisi(ctx: dict, chip) -> dict:
         handle.close()
 
     receipts_ok = all(item["receipt_ok"] for item in (cut, restore, cut2, restore2))
-    checks = {"success_tokens": saw_success, "no_failure_tokens": not saw_failure,
-              "power_receipts": receipts_ok}
-    ok = all(checks.values())
+    graded = hisi_burn_checks(burn, opt_text, tool_exit, receipts_ok,
+                              tool_terminated=tool_terminated)
+    checks = graded["checks"]
+    structural_success = graded["structural_success"]
+    last_result = graded["last_result"]
+    attempts = graded["attempts"]
+    parts = graded["parts"]
+    expected_parts = graded["expected_parts"]
+    ok = graded["ok"]
     opt_file = Path(opt_path) if opt_path else None
     return {
         "chip": chip.id, "driver": chip.driver, "tool": str(tool), "tool_sha256": sha256_file(tool),
         "image": str(binary), "image_sha256": sha256_file(binary),
         "cmd": [Path(argv[0]).name] + argv[1:], "tool_log": str(tool_log),
         "optlog": opt_path, "optlog_tail": opt_text[-1200:], "tool_exit": tool_exit,
+        "tool_terminated": tool_terminated, "tool_stop": stop_info,
         "optlog_bytes": opt_file.stat().st_size if opt_file is not None and opt_file.is_file() else None,
         "optlog_sha256": sha256_file(opt_file) if opt_file is not None and opt_file.is_file() else None,
+        "optlog_last_result": last_result or None, "optlog_attempts": attempts,
+        "optlog_parts": parts, "expected_parts": expected_parts,
+        "structural_success": structural_success,
         "signal_baud": burn.get("signal_baud"), "chip_type": burn.get("chip_type"),
         "onlyburn_parts": list(burn.get("onlyburn_parts") or []),
         "power": {"cut": cut, "restore": restore, "cut2": cut2, "restore2": restore2},
@@ -563,17 +747,19 @@ def phase_verify(ctx: dict, chip) -> dict:
     window = float(chip.verify.get("window_s", 40))
     captured = _capture_window(ctx, f"verify:{chip.id}", window)
     versions = captured["versions"]
+    version_key = str(chip.verify.get("version_key") or "")
     require_keys = list(chip.verify.get("require_keys") or [])
     missing_keys = [key for key in require_keys if not versions.get(key)]
     # A commissioning run measures the banner; it cannot match it yet, because
     # the value it is measuring is exactly the one still missing from the draft.
     measurement_mode = bool(ctx.get("commissioning")) and not str(chip.verify.get("expect") or "").strip()
-    expectation = expectation_report(ctx, chip, versions)
+    expectation = expectation_report(ctx, chip, versions) if version_key else None
 
     checks: dict[str, Any] = {
         "version_keys_present": not missing_keys,
         "missing_keys": missing_keys,
-        "expected_version": None if measurement_mode else expectation.get("match", False),
+        "expected_version": (None if measurement_mode or not version_key
+                             else expectation.get("match", False)),
         "power_cycle": captured["power_cycle"]["verdict"],
     }
     # Boot banners that are not version fields (CSK6 prints "AP Boot Ready !!!"
@@ -591,7 +777,7 @@ def phase_verify(ctx: dict, chip) -> dict:
         text = source_log.read_text(encoding="utf-8", errors="replace") if source_log.is_file() else "\n".join(lines)
         checks["cross_check"] = {"source": cross["source"], "token": token, "ok": bool(token) and token in text}
 
-    ok = (checks["version_keys_present"] and (checks["expected_version"] is None or checks["expected_version"])
+    ok = (checks["version_keys_present"] and (not version_key or checks["expected_version"] is None or checks["expected_version"])
           and checks["power_cycle"] == "PASS"
           and not checks.get("missing_boot_lines", [])
           and checks.get("cross_check", {}).get("ok", True))
@@ -622,29 +808,55 @@ def phase_recover(ctx: dict, chip) -> dict:
     if driver != "ftm-clear":
         raise BenchError(f"recover driver {driver!r} is not implemented")
 
+    pre_power = None
+    if str(recover.get("pre") or "") == "power-cycle":
+        ctl = open_control(profile)
+        try:
+            pre_power = power_cycle(ctl, profile, f"recover:{chip.id}:pre", ctx["audit"])
+        finally:
+            ctl.close()
+    wait_before = float(recover.get("wait_before_command_s", 0.0))
+    if wait_before > 0:
+        time.sleep(wait_before)
+
     port = chip.transport[str(recover.get("port_key"))]
     baud = int(recover.get("baud"))
     serial = serial_module()
-    handle = serial.Serial(port, baud, timeout=0.2, write_timeout=2)
-    try:
-        handle.reset_input_buffer()
-        pre, started_read = b"", time.monotonic()
-        while time.monotonic() - started_read < 4:
-            chunk = handle.read(8192)
-            if chunk:
-                pre += chunk
-        handle.write(str(recover["command"]).encode("ascii") + b"\r\n")
-        handle.flush()
-        sent_at = now_bj()
-        reply, started_read = b"", time.monotonic()
-        while time.monotonic() - started_read < 6:
-            chunk = handle.read(8192)
-            if chunk:
-                reply += chunk
-    finally:
-        handle.close()
-    text = reply.decode("utf-8", "replace")
-    ack = all(token in text for token in recover.get("ack_tokens") or [])
+    attempts = max(1, int(recover.get("attempts", 1)))
+    retry_delay = float(recover.get("retry_delay_s", 1.5))
+    attempt_records: list[dict[str, Any]] = []
+    ack = False
+    pre = b""
+    reply = b""
+    sent_at = ""
+    text = ""
+    for attempt in range(1, attempts + 1):
+        handle = serial.Serial(port, baud, timeout=0.2, write_timeout=2)
+        try:
+            handle.reset_input_buffer()
+            pre, started_read = b"", time.monotonic()
+            while time.monotonic() - started_read < 4:
+                chunk = handle.read(8192)
+                if chunk:
+                    pre += chunk
+            handle.write(str(recover["command"]).encode("ascii") + b"\r\n")
+            handle.flush()
+            sent_at = now_bj()
+            reply, started_read = b"", time.monotonic()
+            while time.monotonic() - started_read < 6:
+                chunk = handle.read(8192)
+                if chunk:
+                    reply += chunk
+        finally:
+            handle.close()
+        text = reply.decode("utf-8", "replace")
+        ack = all(token in text for token in recover.get("ack_tokens") or [])
+        attempt_records.append({"attempt": attempt, "sent_at": sent_at, "pre_bytes": len(pre),
+                                "reply_bytes": len(reply), "reply_text": text[:1500],
+                                "reply_hex": reply[:200].hex(), "ack": ack})
+        if ack or attempt == attempts:
+            break
+        time.sleep(retry_delay)
     post = recover.get("post")
     power = None
     if post == "power-cycle":
@@ -653,13 +865,83 @@ def phase_recover(ctx: dict, chip) -> dict:
             power = power_cycle(ctl, profile, f"recover:{chip.id}", ctx["audit"])
         finally:
             ctl.close()
-    ok = ack and (power is None or power["verdict"] == "PASS")
+    ok = (ack and (pre_power is None or pre_power["verdict"] == "PASS")
+          and (power is None or power["verdict"] == "PASS"))
     return {"started_at": started, "chip": chip.id, "driver": driver, "port": f"{port}@{baud}",
             "command": recover["command"], "sent_at": sent_at, "pre_bytes": len(pre),
             "reply_bytes": len(reply), "reply_text": text[:1500], "reply_hex": reply[:200].hex(),
-            "ack": ack, "power_cycle": power,
+            "ack": ack, "attempts": attempts, "attempt_records": attempt_records,
+            "pre_power_cycle": pre_power, "wait_before_command_s": wait_before,
+            "power_cycle": power,
             "verdict": "PASS" if ok else "FAIL",
             "reason": "" if ok else "factory-mode exit acknowledgement missing"}
+
+
+# ---------------------------------------------------------------- cleanup
+
+
+def phase_cleanup(ctx: dict, chip) -> dict:
+    """Send profile-declared pre-burn commands and keep the raw reply.
+
+    This is deliberately a burn-profile capability, not an OTA step. The T2A/T2B
+    flow clears WS63 keys 0x6013/0x6014 before a burn; an OTA-only profile
+    does not declare ``cleanup`` and therefore never reaches this phase.
+    """
+    cfg = chip.cleanup
+    port = str(chip.transport[str(cfg["port_key"])])
+    baud = int(cfg["baud"])
+    commands = [str(item) for item in cfg.get("commands") or []]
+    post_commands = [str(item) for item in cfg.get("post_commands") or []]
+    all_commands = commands + post_commands
+    pre_wait = float(cfg.get("pre_wait_s", 0.0))
+    gap = float(cfg.get("command_gap_s", 1.0))
+    read_s = float(cfg.get("read_s", 2.0))
+    log_path = Path(ctx["run_dir"]) / "serial_logs" / f"cleanup-{chip.id}.log"
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    raw = bytearray(f"# cleanup {chip.id} {port}@{baud}\n".encode("ascii"))
+    replies: dict[str, str] = {}
+    sent: dict[str, bool] = {command: False for command in all_commands}
+    error = ""
+    started = now_bj()
+    try:
+        serial = serial_module()
+        handle = serial.Serial(port, baud, timeout=0.2, write_timeout=2)
+        try:
+            handle.reset_input_buffer()
+            if pre_wait > 0:
+                time.sleep(pre_wait)
+            for command in all_commands:
+                raw += (command + "\r\n").encode("ascii")
+                handle.write((command + "\r\n").encode("ascii"))
+                handle.flush()
+                sent[command] = True
+                time.sleep(gap)
+                chunk, deadline = b"", time.monotonic() + read_s
+                while time.monotonic() < deadline:
+                    part = handle.read(8192)
+                    if part:
+                        chunk += part
+                raw += chunk
+                replies[command] = chunk.decode("utf-8", "replace")
+        finally:
+            handle.close()
+    except Exception as exc:  # noqa: BLE001 - serial failures become a step verdict
+        error = f"{type(exc).__name__}: {exc}"
+    log_path.write_bytes(bytes(raw))
+    text = "\n".join(replies.values())
+    checks = {"commands_sent": not error and all(sent.get(command) for command in all_commands)}
+    ack_tokens = [str(item) for item in cfg.get("ack_tokens") or []]
+    if ack_tokens:
+        checks["ack_tokens"] = all(token in text for token in ack_tokens)
+    ok = all(checks.values())
+    return {
+        "started_at": started, "chip": chip.id, "driver": "cleanup",
+        "port": f"{port}@{baud}", "commands": commands, "post_commands": post_commands,
+        "sent": sent, "replies": replies, "raw_log": str(log_path), "raw_bytes": len(raw),
+        "ack_tokens": ack_tokens, "checks": checks, "error": error,
+        "verdict": "PASS" if ok else "FAIL",
+        "reason": "" if ok else (error or "cleanup commands were not sent or ack tokens are missing"),
+    }
 
 
 # ---------------------------------------------------------------- receipt

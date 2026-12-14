@@ -34,8 +34,10 @@ from core.commission import (CommissionError, apply_bench, assert_not_used,  # n
 from core.contract import SCHEMAS, now_bj  # noqa: E402
 from core.device_snapshot import (DeviceSnapshotError, apply_snapshot,  # noqa: E402
                                   resolve_snapshot)
-from core.phases import (phase_boot, phase_burn, phase_preflight, phase_receipt,  # noqa: E402
-                         phase_recover, phase_verify, safe_recover, _step_receipt)
+from core.materials import MaterialsError, build_manifest  # noqa: E402
+from core.phases import (phase_boot, phase_burn, phase_cleanup, phase_preflight,  # noqa: E402
+                         phase_receipt, phase_recover, phase_verify, safe_recover,
+                         _step_receipt)
 from core.profile import Profile, ProfileError  # noqa: E402
 from core.state import RECEIPT, RunState, StateError, plan_steps, write_steps  # noqa: E402
 
@@ -101,7 +103,7 @@ def plan_text(profile: Profile, assets: Assets, material_dir: Path | None, cache
     ]
     for index, step in enumerate(plan_steps(profile), 1):
         detail = ""
-        if step.startswith(("boot:", "burn:", "verify:", "recover:")):
+        if step.startswith(("boot:", "burn:", "verify:", "recover:", "cleanup:")):
             chip_id = step.split(":", 1)[1]
             chip = profile.chip(chip_id)
             if step.startswith("burn:"):
@@ -113,6 +115,8 @@ def plan_text(profile: Profile, assets: Assets, material_dir: Path | None, cache
             elif step.startswith("boot:"):
                 detail = " / ".join(f"{key}={value}" for key, value in profile.commands.items()
                                     if key.startswith("strap") or key.startswith("power"))
+            elif step.startswith("cleanup:"):
+                detail = " ; ".join(chip.cleanup.get("commands") or [])
             else:
                 detail = str(chip.recover.get("command") or chip.recover.get("driver"))
         lines.append(f"  {index}. {step}" + (f"  [{detail}]" if detail else ""))
@@ -147,6 +151,8 @@ def _execute_step(ctx: dict, state: RunState, step: str) -> dict:
             return phase_verify(ctx, chip)
         if kind == "recover":
             return phase_recover(ctx, chip)
+        if kind == "cleanup":
+            return phase_cleanup(ctx, chip)
         raise StateError(f"unknown step kind {kind!r}")
     if step == "preflight":
         return phase_preflight(ctx)
@@ -178,13 +184,14 @@ def main(argv: list[str] | None = None) -> int:
         pass
 
     parser = argparse.ArgumentParser(description="VenusA/CSK + HISI/HI3863 unified burn driver")
-    parser.add_argument("command", choices=["plan", "preflight", "step", "all", "receipt", "promote"])
+    parser.add_argument("command", choices=["plan", "preflight", "step", "all", "receipt", "promote", "materials"])
     parser.add_argument("step_id", nargs="?", default=None, help="step id for 'step' (e.g. burn:venusa)")
-    parser.add_argument("--profile", required=True, help="profile JSON path (no built-in default)")
+    parser.add_argument("--profile", default=None, help="profile JSON path (no built-in default)")
     parser.add_argument("--run-dir", default=None, help="task run directory for receipts and logs")
     parser.add_argument("--from", dest="from_path", default=None,
                         help="promote: commissioning.receipt.json the measured profile is built from")
-    parser.add_argument("--out", default=None, help="promote: path of the measured profile to write")
+    parser.add_argument("--out", default=None,
+                        help="promote: measured profile to write; materials: manifest to write")
     parser.add_argument("--assets", default=str(REPO_ROOT / "assets" / "manifest.json"),
                         help="unified asset manifest (default: <repo>/assets/manifest.json)")
     parser.add_argument("--material-dir", default=None, help="directory holding this run's material tree")
@@ -208,8 +215,35 @@ def main(argv: list[str] | None = None) -> int:
                              "one bench = one approval_ref = one ledger")
     parser.add_argument("--node", default=None, metavar="HOST",
                         help="executing host; required with --commission and must equal the approved node")
+    parser.add_argument("--root", default=None, metavar="DIR",
+                        help="materials: material root; paths under it are stored relative")
+    parser.add_argument("--asset", action="append", default=[], metavar="ID=PATH",
+                        help="materials: task-local asset id and file path (repeatable)")
+    parser.add_argument("--version", action="append", default=[], metavar="ID=VERSION",
+                        help="materials: override the inferred version for one asset (repeatable)")
     args = parser.parse_args(argv)
 
+    if args.command == "materials":
+        if not args.out or not args.asset:
+            print("burner: 'materials' needs --out <manifest.json> and at least one --asset ID=PATH",
+                  file=sys.stderr)
+            return EXIT_USAGE
+        try:
+            versions: dict[str, str] = {}
+            for item in args.version:
+                key, value = item.split("=", 1)
+                versions[key.strip()] = value.strip()
+            result = build_manifest(Path(args.root) if args.root else None, args.asset, versions,
+                                    Path(args.out), args.issue)
+        except (MaterialsError, ValueError) as exc:
+            print(f"burner: {exc}", file=sys.stderr)
+            return EXIT_USAGE
+        print(json.dumps(result, ensure_ascii=False))
+        return EXIT_OK
+
+    if not args.profile:
+        print("burner: --profile is required for this command", file=sys.stderr)
+        return EXIT_USAGE
     if args.command != "promote" and not args.run_dir:
         print("burner: --run-dir is required for this command", file=sys.stderr)
         return EXIT_USAGE

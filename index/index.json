@@ -1,7 +1,7 @@
 {
   "schema": "ark.skill-index.v1",
   "skill": "burner",
-  "skill_version": "1.5.1",
+  "skill_version": "1.6.0",
   "repo": "zjashanda/burner",
   "route_schema": "ark.skill-route.v1",
   "route_order": [
@@ -21,6 +21,7 @@
     "subcommands": [
       "plan",
       "preflight",
+      "materials",
       "step",
       "all",
       "receipt"
@@ -380,6 +381,46 @@
       "evidence_schema": "burner-receipt/v1",
       "version": "1.0.0",
       "status": "draft"
+    },
+    {
+      "capability_id": "burn.midea-venusws63-pvm1003",
+      "skill": "burner",
+      "module": "burn",
+      "chip": [
+        "venusa",
+        "hisi"
+      ],
+      "project": [
+        "midea-venusws63-pvm1003"
+      ],
+      "firmware_family": [
+        "midea-venusws63-t2b",
+        "midea-venusws63-t2a"
+      ],
+      "profile": "venusws63-pvm1003-t2b | venusws63-pvm1003-t2a",
+      "workflow": "wf.burn.midea-venusws63-pvm1003",
+      "inputs": [
+        "profile: scripts/profiles/venusws63-pvm1003-t2b.json（T2B 优先）",
+        "profile: scripts/profiles/venusws63-pvm1003-t2a.json（仅 T2B FAIL 后一次）",
+        "任务现场 burner-assets/v1 manifest（burn.py materials 生成；工具/固件不入仓）"
+      ],
+      "outputs": [
+        "steps/*.json（phase receipts）",
+        "steps/cleanup-hisi.json + serial_logs/cleanup-hisi.log",
+        "tool_logs/tool_*.log + BurnTool optLog",
+        "reset_log.jsonl",
+        "run.receipt.json（burner-receipt/v1）"
+      ],
+      "preconditions": [
+        "T2B/T2A COM 映射只属于 pvm1003，禁止跨节点复用",
+        "cleanup 只在 burn:hisi 之前执行，发送 0x6013/0x6014 并保留原始日志；OTA-only 禁止发送",
+        "HISI 以最后一条烧写结果 + 8/8 onlyburn 分区判定；ACP-1252 乱码仅在 profile 显式 allow_structural_success 时按结构化证据通过",
+        "BurnTool 成功后的 Ctrl+C/显式终止计入结构化成功；未终止的 tool crash 不计",
+        "写阶段必须 --confirm-write"
+      ],
+      "evidence_schema": "burner-receipt/v1",
+      "version": "1.6.0",
+      "status": "active"
     }
   ],
   "chips": [
@@ -526,6 +567,24 @@
         "kb-knowledge-368ec0d51d2c",
         "kb-method-cad7be93134e"
       ]
+    },
+    {
+      "project_id": "midea-venusws63-pvm1003",
+      "board": "Midea VenusA+WS63 T2B/T2A",
+      "node": "pvm1003",
+      "board_family": "midea",
+      "profile": "scripts/profiles/venusws63-pvm1003-t2b.json",
+      "profiles": [
+        "scripts/profiles/venusws63-pvm1003-t2b.json",
+        "scripts/profiles/venusws63-pvm1003-t2a.json"
+      ],
+      "profile_status": "measured",
+      "verified_on": "2026-12-14",
+      "verified_by": "PRD-0020 / NOAH-BURN-OTA-T2B",
+      "capabilities": [
+        "burn.midea-venusws63-pvm1003"
+      ],
+      "note": "T2B 优先；T2B burn FAIL 才切 T2A 一次。profile 值来自旧 auto_burn.py 与 2.9.12 OTA 台架；2.9.14 平台首跑是系统级验收门。"
     }
   ],
   "firmware_profiles": [
@@ -772,6 +831,48 @@
         }
       ],
       "verdict_rule": "整机结论取最差项；任一 FAIL/NEEDS_REVIEW 不得被其他 PASS 抵消（kb-method-cad7be93134e）"
+    },
+    {
+      "workflow_id": "wf.burn.midea-venusws63-pvm1003",
+      "steps": [
+        "preflight",
+        "boot:venusa",
+        "burn:venusa",
+        "verify:venusa",
+        "cleanup:hisi",
+        "burn:hisi",
+        "recover:hisi",
+        "verify:hisi",
+        "receipt"
+      ],
+      "entry": "python scripts/burn.py all --profile scripts/profiles/venusws63-pvm1003-t2b.json --run-dir <dir> --material-dir <dir> --confirm-write",
+      "note": "T2B 优先；T2B burn FAIL 才切 T2A 一次。cleanup:hisi 必须在 burn:hisi 之前；HISI 成功后按 AT+FTM=0 @921600 + 再上下电恢复。",
+      "judgement_items": [
+        {
+          "n": 1,
+          "item": "T2B/T2A 台架身份与 COM8/COM5/COM3 或 COM23/COM22/COM21 映射",
+          "maps_to": "preflight",
+          "kb": "PRD-0020"
+        },
+        {
+          "n": 2,
+          "item": "VenusA fw.img 写入 0x0，.hex 不带 -a；版本 35.03.01.01.45.26.10.04.00.08",
+          "maps_to": "burn:venusa / verify:venusa",
+          "kb": "PRD-0020"
+        },
+        {
+          "n": 3,
+          "item": "WS63 烧录前清理 0x6013/0x6014，HISI 8/8 分区与最后一条烧写结果",
+          "maps_to": "cleanup:hisi / burn:hisi",
+          "kb": "PRD-0020"
+        },
+        {
+          "n": 4,
+          "item": "BurnTool 结束后上下电、等待 5 秒、AT+FTM=0 @921600、再上下电，启动行可读",
+          "maps_to": "recover:hisi / verify:hisi",
+          "kb": "PRD-0020"
+        }
+      ]
     }
   ],
   "compatibility": [
@@ -822,6 +923,14 @@
       "firmware": "csk6-v40.1.11-fw-img + hisi-ws63-v40.1.11-all-fwpkg",
       "status": "draft",
       "evidence": "每节点 4 台逐台 approval_ref（NOAH-267-win003/5-dev01..04）；写后字段待逐台 commissioning"
+    },
+    {
+      "profile": "venusws63-pvm1003-t2b | venusws63-pvm1003-t2a",
+      "chip": "venusa / hisi",
+      "tool": "Uart_Burn_Tool（任务现场）+ BurnTool_Gold（任务现场）",
+      "firmware": "Midea VenusA/WS63 T2B/T2A 现场包（materials manifest 记录 bytes/SHA-256）",
+      "status": "measured",
+      "evidence": "旧 auto_burn.py 实测语义 + 2.9.12 OTA 台架；2.9.14 pvm1003 平台首跑待回执"
     }
   ],
   "task_dir_contract": {
@@ -835,6 +944,6 @@
     "task_dir_owner": "lstest",
     "note": "burner 只写烧录产物，不负责建整套任务目录"
   },
-  "updated_at": "2026-11-23 10:25:54",
-  "updated_by": "NOAH-270"
+  "updated_at": "2026-12-14 00:00:00",
+  "updated_by": "PRD-0020 / NOAH-BURN-OTA-T2B"
 }

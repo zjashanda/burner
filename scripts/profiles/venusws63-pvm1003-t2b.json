@@ -1,0 +1,203 @@
+{
+  "schema": "burner-profile/v1",
+  "name": "venusws63-pvm1003-t2b",
+  "node": "pvm1003",
+  "nodes": [
+    "pvm1003"
+  ],
+  "board_family": "midea",
+  "board": "Midea VenusA+WS63 T2B",
+  "status": "measured",
+  "time_contract": "beijing-no-offset",
+  "preflight_window_s": 6,
+  "verified": {
+    "on": "2026-12-14",
+    "by": "PRD-0020 / LING-167 / NOAH-575",
+    "evidence": "port/command/power semantics compiled from the measured T2B burn flow and the 2.9.12 OTA run; first 2.9.14 system burn is the execution gate"
+  },
+  "port_map_reference": {
+    "note": "T2B: control COM8, VenusA COM5, WS63 COM3. These COM numbers belong to pvm1003/T2B only; never reuse them for T2A or another node.",
+    "source": [
+      "LING-167",
+      "NOAH-575",
+      "logs/ota-source-20261210/deviceInfo-VenusA_T2B.json"
+    ],
+    "identity": "pvm1003 T2B fixed bench"
+  },
+  "control": {
+    "kind": "serial-relay",
+    "port": "COM8",
+    "baud": 115200,
+    "line_ending": "crlf",
+    "allow_tcl_commands": true,
+    "allow_tcl_commands_reason": "The Midea T2B bench uses uut-switch1/uut-csk-boot relay commands; this is an explicit declaration, not inheritance from the TCL profile.",
+    "commands": {
+      "power_cut": "uut-switch1.off",
+      "power_restore": "uut-switch1.on",
+      "strap_on": "uut-csk-boot.on",
+      "strap_off": "uut-csk-boot.off"
+    },
+    "receipt_tokens": {
+      "uut-switch1": "switch_idx1_set",
+      "uut-csk-boot": "csk6012_boot_set"
+    },
+    "receipt_fallback": "switch_idx1_set",
+    "forbidden_commands": [
+      "uut-reset",
+      "uut-csk-reset",
+      "uut-burn"
+    ],
+    "forbidden_reason": "uut-reset/uut-csk-reset/uut-burn belong to the win009/CSK6 bench; T2B power control is uut-switch1.off/on and boot strap is uut-csk-boot.on/off.",
+    "timing": {
+      "cut_to_strap_s": 2.0,
+      "strap_to_restore_s": 2.0,
+      "restore_to_strap_off_s": 2.0,
+      "restore_to_verify_s": 2.5,
+      "cycle_hold_s": 3.0
+    },
+    "timing_note": "Two-second gaps mirror the measured auto_burn.py --csk-prep-delay-ms/--power-cycle-delay-ms 2000 sequence."
+  },
+  "chips": [
+    {
+      "id": "venusa",
+      "chip": "CSK7 / VenusA",
+      "boot": {
+        "required": true,
+        "method": "control-strap"
+      },
+      "transport": {
+        "log_port": "COM5",
+        "log_baud": 921600,
+        "burn_port": "COM5",
+        "burn_baud": 3000000
+      },
+      "burn": {
+        "driver": "venusa-uart",
+        "tool": "t2b-venusa-uart-burn-tool",
+        "image": "t2b-venusa-fw-img",
+        "image_addr": "0x0",
+        "argv_template": [
+          "-s",
+          "-b",
+          "{baud}",
+          "-p",
+          "{port}",
+          "-f",
+          "{image}",
+          "-l",
+          "-m",
+          "-d",
+          "-a",
+          "{addr}"
+        ],
+        "success_markers": [
+          "MD5 CHECK SUCCESS",
+          "FLASH DOWNLOAD SUCCESS"
+        ],
+        "timeout_s": 600,
+        "image_addr_note": "fw.img is the full image. The .hex path automatically drops -a; the measured T2B wrapper used -a 0 for .img."
+      },
+      "verify": {
+        "mode": "version",
+        "version_key": "venusa_app",
+        "require_keys": [
+          "venusa_app"
+        ],
+        "expect": "35.03.01.01.45.26.10.04.00.08",
+        "window_s": 45
+      },
+      "recover": {
+        "required": false
+      }
+    },
+    {
+      "id": "hisi",
+      "chip": "HI3863 / WS63",
+      "boot": {
+        "required": false
+      },
+      "transport": {
+        "log_port": "COM3",
+        "log_baud": 921600,
+        "burn_port": "COM3",
+        "burn_baud": 1000000
+      },
+      "cleanup": {
+        "required": true,
+        "port_key": "burn_port",
+        "baud": 921600,
+        "commands": [
+          "at+listen=listen flash clear 0x6013",
+          "at+listen=listen flash clear 0x6014"
+        ],
+        "post_commands": [
+          "at+listen=listen flash show"
+        ],
+        "pre_wait_s": 1.0,
+        "command_gap_s": 1.0,
+        "read_s": 2.0,
+        "note": "Pre-burn only. 0x6013/0x6014 are the WS63 OTA-related keys from deviceInfo clearListWS63. The legacy flow sends flash show but does not require a per-key ACK; commands-sent plus raw reply is the evidence, never a fabricated OK."
+      },
+      "burn": {
+        "driver": "hisi-burntool",
+        "tool": "t2b-ws63-burntool-gold",
+        "image": "t2b-ws63-fwpkg",
+        "signal_baud": 1000000,
+        "onlyburn_parts": [
+          "root_loaderboot_sign.bin",
+          "root_params_sign.bin",
+          "ssb_sign.bin",
+          "flashboot_sign.bin",
+          "flashboot_backup_sign.bin",
+          "ws63-liteos-app-sign.bin",
+          "efuse_cfg.bin",
+          "ws63-liteos-mfg-sign.bin"
+        ],
+        "success_tokens": [
+          "成功",
+          "完成"
+        ],
+        "failure_tokens": [
+          "失败"
+        ],
+        "grade_last_result": true,
+        "require_parts": true,
+        "allow_structural_success": true,
+        "timeout_s": 420,
+        "note": "BurnTool does not need -chiptype for this measured T2B package. allow_structural_success is opt-in for ACP-1252-garbled optLogs: it requires 8/8 exact partitions, tool exit 0, and no failure token."
+      },
+      "verify": {
+        "mode": "boot",
+        "require_lines": [
+          "flashboot version",
+          "Boot reason"
+        ],
+        "window_s": 40,
+        "note": "The WS63 package does not expose a stable version line in the captured T2B logs. Boot lines are the measured evidence; any SYS_VER/AP/Project Version that appears is still recorded in the receipt by parse_versions."
+      },
+      "recover": {
+        "required": true,
+        "before_verify": true,
+        "driver": "ftm-clear",
+        "port_key": "log_port",
+        "baud": 921600,
+        "command": "AT+FTM=0",
+        "ack_tokens": [
+          "OK"
+        ],
+        "pre": "power-cycle",
+        "wait_before_command_s": 5.0,
+        "attempts": 5,
+        "retry_delay_s": 1.5,
+        "post": "power-cycle",
+        "note": "Measured old flow: BurnTool exit -> power cycle -> wait 5 s -> AT+FTM=0 at 921600 -> power cycle again."
+      }
+    }
+  ],
+  "result": {
+    "phase_schema": "burner-phase/v1",
+    "receipt_schema": "burner-receipt/v1"
+  },
+  "asset_source": "task-local",
+  "asset_source_note": "Task-local firmware/tools are registered by burn.py materials; use --assets <task>/work/assets/manifest.json."
+}

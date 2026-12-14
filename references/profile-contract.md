@@ -221,7 +221,7 @@ draft profile 的写阶段一律拒绝，而 measured 必须给出的 `expected_
    与全部控制回执，以及 `resources`（证据体积、磁盘余量、工具 exit/超时、串口日志字节数）；
    `complete=false` + `missing` 会写明缺哪项。
    CSK6/VenusA 按 flash 数字判定（exit 0 + 4 标记 + WRITE SIZE + 设备 MD5）；
-   HISI 按 optLog 成功 token + 无失败 token + 4 条上下电回执判定（BurnTool 的 exit code 只记录不判分）。
+   HISI 按最后一条 `烧写结果` + 8/8 `onlyburn` 分区 + 4 条上下电回执判定；BurnTool 的 exit code 只记录不判分。ACP-1252 乱码导致结果行不可读时，只有 profile 显式 `allow_structural_success=true` 且 8/8 分区、无失败词、工具已被显式终止，才允许结构化成功。
 4. `burn.py promote --profile <draft> --from <commissioning.receipt.json> --out <measured.json>`：   只把回执里的值搬进 profile（`expected_write_bytes`、`expected_md5`、`verify.expect`、`window_s`、
    `control.timing.cycle_hold_s`、缺失的 `transport.burn_baud`/`burn_port`、`burn.image_addr`，以及 HISI 实际
    argv 里的 `-signalbaud` / `-chiptype` / `-onlyburn`），然后 `status` 改 `measured`、删掉 `commissioning`
@@ -263,6 +263,22 @@ draft profile 的写阶段一律拒绝，而 measured 必须给出的 `expected_
 4. 独立跑一次 Media 基线回归并生成自己的 receipt；不得复用 TCL 的 receipt 或归档。
 5. 差异复核：Media profile 中不得出现 `uut-switch1`、`uut-csk-boot`、`COM6`、`AT+FTM=0` 等 TCL 值
    （`tests/test_profile.py::MediaIsolationTests` 守着）。
+
+## 5.1 Midea VenusA+WS63 T2A/T2B 台架
+
+| 维度 | T2B（优先） | T2A（T2B FAIL 后一次） |
+|---|---|---|
+| 节点 | pvm1003 | pvm1003 |
+| 控制串口 | COM8@115200 | COM23@115200 |
+| VenusA | COM5@921600，烧录 3000000 | COM22@921600，烧录 3000000 |
+| WS63 | COM3@921600，BurnTool `-com:3`、`signalbaud:1000000` | COM21@921600，BurnTool `-com:21`、`signalbaud:1000000` |
+| VenusA argv | `-s -b {baud} -p {port} -f {image} -l -m -d -a {addr}`；`.hex` 自动去掉 `-a` | 同 T2B |
+| WS63 清理 | `cleanup:hisi` 在 `burn:hisi` 前发送 `0x6013`/`0x6014`，再 `flash show` | 同 T2B |
+| WS63 判定 | 最后一条 `烧写结果` + 8/8 分区；乱码仅结构化成功 | 同 T2B |
+| 烧后恢复 | 上下电 → 等待 5 秒 → `AT+FTM=0@921600` → 再上下电 | 同 T2B |
+| 启动校验 | `flashboot version` / `Boot reason` | 同 T2B |
+
+COM 映射只属于 pvm1003 的对应台架，禁止跨节点或 T2A/T2B 互相复用。任务现场固件/工具由 `burn.py materials` 生成 `burner-assets/v1` manifest；仓库不保存节点路径或字节。
 
 ## 6. 新增一台台架的最小流程
 

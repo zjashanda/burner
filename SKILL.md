@@ -38,6 +38,14 @@ python scripts\burn.py plan --profile scripts\profiles\tcl-pvm1005.json --run-di
 # 预检（只读）：枚举端口、读当前版本、校验资产 SHA-256
 python scripts\burn.py preflight --profile ... --run-dir ... --material-dir ...\assets
 
+# 任务现场资产：只登记真实文件 bytes/SHA-256，不复制、不上传
+python scripts\burn.py materials --root ...\firmware --issue NOAH-BURN-OTA-T2B `
+  --asset t2b-venusa-fw-img=...\VenusA\fw.img `
+  --asset t2b-venusa-uart-burn-tool=...\VenusA\Uart_Burn_Tool.exe `
+  --asset t2b-ws63-fwpkg=...\WS63\ws63-lp.fwpkg `
+  --asset t2b-ws63-burntool-gold=...\BurnTool_Gold\BurnTool.exe `
+  --out ...\work\assets\manifest.json
+
 # 全流程（写 flash + 断电），必须显式确认
 python scripts\burn.py all --profile ... --run-dir ... --material-dir ...\assets --issue NOAH-44 --confirm-write
 
@@ -105,8 +113,9 @@ python scripts\burn.py all --profile ... --run-dir ... --device-snapshot role-ma
 | 步骤 | 动作 | 证据 |
 |---|---|---|
 | `preflight` | 枚举 COM、读当前版本、校验资产 hash | `steps/preflight.json`、`serial_logs/preflight_*.log` |
+| `cleanup:<chip>` | 仅 `cleanup.required` 的烧录 profile：在 `burn:<chip>` 之前发送声明的清理命令，保留原始回执 | `steps/cleanup-*.json`、`serial_logs/cleanup-*.log` |
 | `boot:<chip>` | 仅 `boot.required` 的芯片：断电 → boot strap → 上电 → 撤 strap | `steps/boot-*.json`、`reset_log.jsonl` |
-| `burn:<chip>` | `venusa-uart`：`Uart_Burn_Tool -b -p -f -a`；`hisi-burntool`：`BurnTool -com -bin -signalbaud -chiptype -onlyburn` + 断电上电；`csk6-uart`：`Uart_Burn_Tool` + WRITE SIZE / 设备 MD5 / 4 标记判定（`burn.pre_power_cycle=true` 时按 `control.timing.power_sequence` 先上下电或先开串口再上下电，并镜像日志口） | `steps/burn-*.json`、`tool_logs/tool_*.log`、`serial_logs/burn-*.log`、BurnTool `optLog` |
+| `burn:<chip>` | `venusa-uart`：`Uart_Burn_Tool`（按 profile 的 `argv_template`，`.img` 可带 `-a`，`.hex` 自动去掉）；`hisi-burntool`：`BurnTool -com -bin -signalbaud -chiptype -onlyburn` + 断电上电；`csk6-uart`：`Uart_Burn_Tool` + WRITE SIZE / 设备 MD5 / 4 标记判定（`burn.pre_power_cycle=true` 时按 `control.timing.power_sequence` 先上下电或先开串口再上下电，并镜像日志口） | `steps/burn-*.json`、`tool_logs/tool_*.log`、`serial_logs/burn-*.log`、BurnTool `optLog` |
 | `verify:<chip>` | 断电上电，抓串口版本，按 `verify.expect` 判定 | `steps/verify-*.json`、`serial_logs/verify-*_*.log` |
 | `recover:<chip>` | `ftm-clear`（`AT+FTM=0`）或 `power-cycle`；`before_verify` 决定顺序 | `steps/recover-*.json` |
 | `receipt` | 汇总所有步骤 + 资产 + reset_log + 产物 SHA-256 | `run.receipt.json` |
@@ -116,6 +125,7 @@ python scripts\burn.py all --profile ... --run-dir ... --device-snapshot role-ma
 ## profile 分层
 
 - `scripts/profiles/tcl-pvm1005.json`：TCL 台架实测值（COM6 控制、COM3 CSK、COM4 HISI、`uut-switch1`/`uut-csk-boot`、BurnTool 后 `115200 → AT+FTM=0 → 921600`）。
+- `scripts/profiles/venusws63-pvm1003-t2b.json` / `-t2a.json`：Midea VenusA+WS63 双芯片台架；T2B 优先（control COM8、VenusA COM5、WS63 COM3），T2B burn FAIL 才切 T2A 一次。WS63 清理 `0x6013/0x6014` 只在 `cleanup:hisi`，BurnTool 结束后 `AT+FTM=0 @921600` 再上下电。
 - `scripts/profiles/midea-csk6.json`：Media/美的 **draft**，声明自己的驱动方式与待测量项，不继承 TCL 的任何端口/命令/时序。
 - `scripts/profiles/csk6-hisi-dev01.json`：CSK6 + HISI CH344 四串口 dev01 台架（win003/win005 **共用一台**）**draft**，单台 `device` 块（历史批准 `NOAH-266`，已消耗，保留供复现）。
   端口只是 win003 参考值：**跨节点禁止复用 COM 映射**，运行时必须逐节点枚举并传 `--device-snapshot`。
@@ -153,10 +163,10 @@ python tools\time_lint.py --gate            # 时间契约：0 违规才算过�
 
 ## 已知坑（都有现场证据）
 
-1. **HISI 烧完出现 “Flash Init Fail 0x80001341” 不是烧坏**：BurnTool 把芯片留在 FTM 工厂模式。先 `AT+FTM=0`（115200）再上电即可；本 Skill 把这一步做成 `recover:hisi`。
+1. **HISI 烧完出现 “Flash Init Fail 0x80001341” 不是烧坏**：BurnTool 把芯片留在 FTM 工厂模式。TCL 台架按 `115200` 发 `AT+FTM=0`；T2A/T2B 台架按实测 `921600`，且先上下电、等待约 5 秒再发，随后再上下电。本 Skill 把这一步做成 `recover:hisi`。
 2. **fw.img 写 `0x0`**：16 MiB 全镜像；`0x40000` 是 `venusa.bin` 的分区地址。
 3. **BurnTool 默认端口是 COM6（控制台）**：必须显式 `-com:4`，不要直接跑包里的 bat。
-4. **BurnTool 的 stdout 为空是常态**：成功证据在 `BurnTool_Gold\optLog\optLog_*.txt`（“烧写完成成功”），不在 stdout。
+4. **BurnTool 的 stdout 为空是常态**：成功证据在 `BurnTool_Gold\optLog\optLog_*.txt`（最后一条 `烧写结果` + 8/8 `onlyburn` 分区），不在 stdout。旧 T2B 流程在结果出现后 Ctrl+C 终止工具；本 Skill 把“显式终止”记录为 `tool_terminated`，可用于 ACP-1252 乱码时的结构化成功，但工具崩溃/未终止不算成功。
 5. **CSK 串口平时静默**：preflight 读不到版本不等于设备异常；版本证据以 `boot:venusa`/`verify:venusa` 后的启动横幅为准。
 6. **两台并发 = 双方失败**：CSK 烧录需要独占 boot strap 与 COM3；由 `BenchLock` 兜底。
 7. **CSK6 台架的 COM 编号跟着节点变**：同一台 CH344 dev01 在 win003 与 win005 上编号完全不同，

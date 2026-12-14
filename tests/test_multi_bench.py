@@ -577,7 +577,8 @@ class PowerSequenceTests(unittest.TestCase):
 
         with mock.patch.object(phases_module, "run_tool_watched", lambda *a, **k: canned), \
                 mock.patch.object(phases_module, "PortLogger", _FakePortLogger), \
-                mock.patch.object(phases_module, "_csk6_power_cycle", fake_cycle):
+                mock.patch.object(phases_module, "_csk6_power_cycle", fake_cycle), \
+                mock.patch.object(phases_module, "_release_strap_after_burn", lambda *a, **k: {}):
             receipt = phases_module.phase_burn(ctx, chip)
         self.assertEqual(receipt["checks"]["connect_marker"], True)
         self.assertEqual(receipt["verdict"], "PASS")
@@ -611,7 +612,8 @@ class PowerSequenceTests(unittest.TestCase):
 
         with mock.patch.object(phases_module, "run_tool_watched", lambda *a, **k: canned), \
                 mock.patch.object(phases_module, "PortLogger", _FakePortLogger), \
-                mock.patch.object(phases_module, "_csk6_power_cycle", fake_cycle):
+                mock.patch.object(phases_module, "_csk6_power_cycle", fake_cycle), \
+                mock.patch.object(phases_module, "_release_strap_after_burn", lambda *a, **k: {}):
             receipt = phases_module.phase_burn(ctx, chip)
         self.assertEqual(receipt["checks"]["connect_marker"], False)
         self.assertEqual(receipt["verdict"], "FAIL")

@@ -6,6 +6,7 @@
 preflight
 for chip in profile.chips (profile 顺序):
     boot:<chip>            仅 boot.required = true
+    cleanup:<chip>         仅 cleanup.required = true，且必须在 burn 之前
     burn:<chip>
     recover:<chip>         recover.required 且 recover.before_verify = true
     verify:<chip>
@@ -17,7 +18,16 @@ TCL 台架实际展开：
 
 ```
 preflight → boot:venusa → burn:venusa → verify:venusa
-          → burn:hisi → recover:hisi (AT+FTM=0) → verify:hisi → receipt
+          → burn:hisi → recover:hisi (AT+FTM=0 @115200) → verify:hisi → receipt
+```
+
+Midea T2A/T2B 实际展开：
+
+```
+preflight → boot:venusa → burn:venusa → verify:venusa
+          → cleanup:hisi (0x6013/0x6014) → burn:hisi
+          → recover:hisi (power-cycle → wait 5s → AT+FTM=0 @921600 → power-cycle)
+          → verify:hisi → receipt
 ```
 
 Media draft 展开：`preflight → burn:csk6 → verify:csk6 → receipt`。
@@ -62,6 +72,7 @@ Media draft 展开：`preflight → burn:csk6 → verify:csk6 → receipt`。
 │   ├── boot-venusa.json
 │   ├── burn-venusa.json
 │   ├── verify-venusa.json
+│   ├── cleanup-hisi.json
 │   ├── burn-hisi.json
 │   ├── recover-hisi.json
 │   └── verify-hisi.json
@@ -70,6 +81,7 @@ Media draft 展开：`preflight → burn:csk6 → verify:csk6 → receipt`。
 │   └── tool_hisi.log           # BurnTool stdout（通常为空，成功证据在 optLog）
 ├── serial_logs/
 │   ├── preflight_<chip>.log
+│   ├── cleanup-hisi.log
 │   └── verify-<chip>_<chip>.log
 ├── recover/safe-recover.json   # 仅失败时
 └── run.receipt.json

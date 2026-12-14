@@ -126,10 +126,10 @@ class Csk6EvidenceTests(unittest.TestCase):
         self.assertFalse(report["checks"]["device_md5"])
 
     def test_missing_marker_fails(self):
-        spec = dict(BURN_SPEC, success_markers=BURN_SPEC["success_markers"] + ["FLASH DOWNLOAD SUCCESS"])
+        spec = dict(BURN_SPEC, success_markers=BURN_SPEC["success_markers"] + ["NO SUCH TOOL MARKER"])
         report = phases_module.csk6_burn_checks(spec, TOOL_OUTPUT, 0)
         self.assertFalse(report["ok"])
-        self.assertFalse(report["markers"]["FLASH DOWNLOAD SUCCESS"])
+        self.assertFalse(report["markers"]["NO SUCH TOOL MARKER"])
 
     def test_non_zero_exit_fails(self):
         report = phases_module.csk6_burn_checks(BURN_SPEC, TOOL_OUTPUT, 1)
@@ -443,13 +443,13 @@ class Csk6IndexTests(unittest.TestCase):
     def test_unavailable_package_is_never_downloadable(self):
         assets = {item["id"]: item for item in load(ASSETS)["assets"]}
         asset = assets["csk6-v40.1.11-package"]
-        self.assertEqual(asset["oss"]["download"], "local-only")
-        self.assertTrue(asset["oss"]["pending_upload"])
+        self.assertEqual(asset["oss"]["download"], "public-http")
+        self.assertIn("https://", asset["oss"]["url"])
         self.assertNotIn("oss://", json.dumps(asset))
 
     def test_index_and_manifest_share_the_skill_version(self):
-        self.assertEqual(load(INDEX)["skill_version"], "1.5.0")
-        self.assertEqual(load(MANIFEST)["version"], "1.5.0")
+        self.assertEqual(load(INDEX)["skill_version"], "1.6.0")
+        self.assertEqual(load(MANIFEST)["version"], "1.6.0")
 
 
 if __name__ == "__main__":

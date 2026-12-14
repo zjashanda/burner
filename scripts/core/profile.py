@@ -173,6 +173,35 @@ class Chip:
                 if str(recover.get("port_key")) not in transport:
                     raise ProfileError(f"{where}.recover.port_key must name a transport field")
 
+        cleanup = raw.get("cleanup") or {"required": False}
+        if not isinstance(cleanup, dict) or not isinstance(cleanup.get("required"), bool):
+            raise ProfileError(f"{where}.cleanup.required must be a boolean")
+        self.cleanup = cleanup
+        self.cleanup_required = bool(cleanup["required"])
+        if self.cleanup_required:
+            port_key = str(_need(cleanup, "port_key", f"{where}.cleanup"))
+            if port_key not in transport:
+                raise ProfileError(f"{where}.cleanup.port_key must name a transport field")
+            if not str(transport.get(port_key) or "").strip():
+                raise ProfileError(f"{where}.cleanup port {port_key!r} must resolve to a port")
+            if not _is_int(cleanup.get("baud")) or cleanup["baud"] <= 0:
+                raise ProfileError(f"{where}.cleanup.baud must be a positive int")
+            for key in ("commands", "post_commands"):
+                value = cleanup.get(key)
+                if value is None and key == "post_commands":
+                    continue
+                if not (isinstance(value, list) and value
+                        and all(isinstance(item, str) and item.strip() for item in value)):
+                    raise ProfileError(f"{where}.cleanup.{key} must be a non-empty list of strings")
+            ack = cleanup.get("ack_tokens")
+            if ack is not None and not (isinstance(ack, list)
+                                        and all(isinstance(item, str) and item for item in ack)):
+                raise ProfileError(f"{where}.cleanup.ack_tokens must be a list of strings")
+            for key, default in (("pre_wait_s", 0.0), ("command_gap_s", 1.0), ("read_s", 2.0)):
+                value = cleanup.get(key, default)
+                if not _is_number(value) or value < 0:
+                    raise ProfileError(f"{where}.cleanup.{key} must be a non-negative number")
+
         if profile_status == "measured":
             self._validate_measured(where, control)
 
@@ -197,7 +226,6 @@ class Chip:
             if not self.burn.get("success_markers"):
                 raise ProfileError(f"{where}.burn.success_markers must list the tool success lines")
         elif self.driver == "hisi-burntool":
-            _need(self.burn, "chip_type", f"{where}.burn")
             _need(self.burn, "signal_baud", f"{where}.burn")
             if not self.burn.get("onlyburn_parts"):
                 raise ProfileError(f"{where}.burn.onlyburn_parts must list the partitions to write")
@@ -210,19 +238,28 @@ class Chip:
                 f"{where}.burn.driver csk6-batch is declared but not implemented/verified on this node; "
                 "keep status=draft until a Media bench is measured")
 
-        version_key = str(_need(self.verify, "version_key", f"{where}.verify"))
-        if not self.verify.get("require_keys"):
-            raise ProfileError(f"{where}.verify.require_keys must list the parsed version keys")
-        if version_key not in self.verify["require_keys"]:
-            raise ProfileError(f"{where}.verify.require_keys must contain version_key {version_key!r}")
-        if not str(self.verify.get("expect") or "").strip():
-            raise ProfileError(f"{where}.verify.expect is required for a measured profile")
-        if not isinstance(self.verify.get("window_s"), (int, float)) or self.verify["window_s"] <= 0:
-            raise ProfileError(f"{where}.verify.window_s must be a positive number")
+        verify_mode = str(self.verify.get("mode") or "version")
+        if verify_mode not in {"version", "boot"}:
+            raise ProfileError(f"{where}.verify.mode must be 'version' or 'boot'")
         require_lines = self.verify.get("require_lines")
         if require_lines is not None and not (
                 isinstance(require_lines, list) and all(isinstance(item, str) and item for item in require_lines)):
             raise ProfileError(f"{where}.verify.require_lines must be a list of non-empty strings")
+        if verify_mode == "boot":
+            if self.verify.get("version_key") or self.verify.get("require_keys"):
+                raise ProfileError(f"{where}.verify.mode=boot must not declare version_key/require_keys")
+            if not require_lines:
+                raise ProfileError(f"{where}.verify.mode=boot must declare require_lines")
+        else:
+            version_key = str(_need(self.verify, "version_key", f"{where}.verify"))
+            if not self.verify.get("require_keys"):
+                raise ProfileError(f"{where}.verify.require_keys must list the parsed version keys")
+            if version_key not in self.verify["require_keys"]:
+                raise ProfileError(f"{where}.verify.require_keys must contain version_key {version_key!r}")
+            if not str(self.verify.get("expect") or "").strip():
+                raise ProfileError(f"{where}.verify.expect is required for a measured profile")
+        if not isinstance(self.verify.get("window_s"), (int, float)) or self.verify["window_s"] <= 0:
+            raise ProfileError(f"{where}.verify.window_s must be a positive number")
 
     def _validate_csk6(self, where: str, control: dict) -> None:
         """CSK6 acceptance is mechanical: write size + device MD5 + markers + exit 0.
@@ -265,6 +302,8 @@ class Chip:
             "recover": {"required": self.recover_required,
                         "before_verify": self.recover_before_verify,
                         "driver": self.recover.get("driver") if self.recover_required else None},
+            "cleanup": {"required": self.cleanup_required,
+                        "commands": list(self.cleanup.get("commands") or [])},
             "verify": {"version_key": self.verify.get("version_key"), "expect": self.verify.get("expect")},
             "package": self.package_asset,
             "assets": [asset_id for asset_id in (self.tool_asset, self.image_asset) if asset_id],

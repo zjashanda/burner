@@ -73,6 +73,11 @@ VERSION_PATTERNS = {
     # The device string keeps the leading "V": compare it as printed, never strip
     # it silently (kb-knowledge-368ec0d51d2c / kb-knowledge-5b92a7b0c5d9).
     "csk6_app": re.compile(r"venus ap appliction\(\s*(V\d+\.\d+\.\d+)"),
+    # VenusA+WS63 project lines. The T2A/T2B firmware prints either
+    # "Project Version: 35.03..." or "AP Version: 35.03..."; the full dotted
+    # string is the pass-gate value, not only its last component.
+    "venusa_app": re.compile(r"(?:Project Version|AP Version)\s*:\s*([0-9][0-9A-Za-z._-]*)"),
+    "hisi_app": re.compile(r"(?:Project Version|AP Version)\s*:\s*([0-9][0-9A-Za-z._-]*)"),
 }
 
 #: CSK6 boot-banner lines that must appear before a version read counts as a

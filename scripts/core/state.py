@@ -1,9 +1,10 @@
-"""The unified state machine: preflight -> boot -> burn -> verify -> recover -> receipt.
+"""The unified state machine: preflight -> boot -> cleanup -> burn -> verify -> recover -> receipt.
 
 Steps are derived from the profile, never hard-coded per project:
 
     preflight
     [boot:<chip>]        only when the chip needs a boot strap
+    [cleanup:<chip>]     only when the profile declares pre-burn cleanup
     burn:<chip>
     [recover:<chip>]     before verify when ``recover.before_verify`` is set
     verify:<chip>
@@ -35,6 +36,8 @@ def plan_steps(profile) -> list[str]:
     for chip in profile.chips:
         if chip.boot_required:
             steps.append(f"boot:{chip.id}")
+        if chip.cleanup_required:
+            steps.append(f"cleanup:{chip.id}")
         steps.append(f"burn:{chip.id}")
         if chip.recover_required and chip.recover_before_verify:
             steps.append(f"recover:{chip.id}")
@@ -46,7 +49,7 @@ def plan_steps(profile) -> list[str]:
 
 
 def write_steps(plan: list[str]) -> set[str]:
-    return {step for step in plan if step.startswith(("boot:", "burn:", "recover:"))}
+    return {step for step in plan if step.startswith(("boot:", "burn:", "recover:", "cleanup:"))}
 
 
 class RunState:

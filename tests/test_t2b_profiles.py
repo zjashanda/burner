@@ -1,0 +1,197 @@
+"""T2B/T2A burn profile, cleanup, HISI grading and argv tests. No hardware."""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from core import phases as phases_module  # noqa: E402
+from core.profile import Profile  # noqa: E402
+from core.state import plan_steps  # noqa: E402
+
+T2B = ROOT / "scripts" / "profiles" / "venusws63-pvm1003-t2b.json"
+T2A = ROOT / "scripts" / "profiles" / "venusws63-pvm1003-t2a.json"
+PARTS = [
+    "root_loaderboot_sign.bin", "root_params_sign.bin", "ssb_sign.bin",
+    "flashboot_sign.bin", "flashboot_backup_sign.bin", "ws63-liteos-app-sign.bin",
+    "efuse_cfg.bin", "ws63-liteos-mfg-sign.bin",
+]
+
+
+class ProfileTests(unittest.TestCase):
+    def test_t2b_plan_cleans_hisi_before_burn(self):
+        profile = Profile(T2B)
+        self.assertEqual(profile.family, "midea")
+        self.assertEqual(profile.control["commands"]["power_cut"], "uut-switch1.off")
+        self.assertEqual(profile.control["commands"]["power_restore"], "uut-switch1.on")
+        self.assertEqual(plan_steps(profile), [
+            "preflight", "boot:venusa", "burn:venusa", "verify:venusa",
+            "cleanup:hisi", "burn:hisi", "recover:hisi", "verify:hisi", "receipt",
+        ])
+        hisi = profile.chips[1]
+        self.assertTrue(hisi.cleanup_required)
+        self.assertEqual(hisi.cleanup["commands"], [
+            "at+listen=listen flash clear 0x6013",
+            "at+listen=listen flash clear 0x6014",
+        ])
+        self.assertEqual(hisi.cleanup["post_commands"], ["at+listen=listen flash show"])
+        self.assertEqual(hisi.verify["mode"], "boot")
+        self.assertEqual(hisi.recover["pre"], "power-cycle")
+        self.assertEqual(hisi.recover["post"], "power-cycle")
+        self.assertEqual(hisi.recover["wait_before_command_s"], 5.0)
+        self.assertEqual(hisi.recover["attempts"], 5)
+
+    def test_t2a_ports_are_isolated(self):
+        profile = Profile(T2A)
+        self.assertEqual(profile.control["port"], "COM23")
+        self.assertEqual(profile.chips[0].transport["log_port"], "COM22")
+        self.assertEqual(profile.chips[1].transport["log_port"], "COM21")
+        self.assertEqual(profile.chips[1].transport["burn_port"], "COM21")
+        self.assertEqual(profile.chips[1].burn["image"], "t2a-ws63-fwpkg")
+
+    def test_both_profiles_keep_the_same_burn_contract(self):
+        for path in (T2B, T2A):
+            with self.subTest(profile=path.name):
+                raw = json.loads(path.read_text(encoding="utf-8"))
+                hisi = raw["chips"][1]
+                self.assertEqual(hisi["burn"]["onlyburn_parts"], PARTS)
+                self.assertTrue(hisi["burn"]["grade_last_result"])
+                self.assertTrue(hisi["burn"]["require_parts"])
+                self.assertTrue(hisi["burn"]["allow_structural_success"])
+                self.assertEqual(hisi["recover"]["command"], "AT+FTM=0")
+
+
+class ArgvTests(unittest.TestCase):
+    def test_img_keeps_address_and_hex_drops_it(self):
+        profile = Profile(T2B)
+        chip = profile.chips[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            img = Path(tmp) / "fw.img"
+            img.write_bytes(b"img")
+            argv_img = phases_module.venusa_argv(Path("Uart_Burn_Tool.exe"), chip, img)
+            hex_file = Path(tmp) / "fw.hex"
+            hex_file.write_bytes(b"hex")
+            argv_hex = phases_module.venusa_argv(Path("Uart_Burn_Tool.exe"), chip, hex_file)
+        self.assertIn("-a", argv_img)
+        self.assertEqual(argv_img[-2:], ["-a", "0x0"])
+        self.assertNotIn("-a", argv_hex)
+        self.assertEqual(argv_img[:2], ["Uart_Burn_Tool.exe", "-s"])
+        self.assertIn("3000000", argv_img)
+        self.assertIn("COM5", argv_img)
+
+
+class HisiGradingTests(unittest.TestCase):
+    def burn(self):
+        return {"onlyburn_parts": PARTS, "success_tokens": ["成功"], "failure_tokens": ["失败"],
+                "grade_last_result": True, "require_parts": True, "allow_structural_success": True}
+
+    def log(self, result: str = "成功", parts=None) -> str:
+        names = PARTS if parts is None else parts
+        body = ["烧写bin文件"]
+        body += [f"{index}. {name}" for index, name in enumerate(names, 1)]
+        body += [f"烧写结果：{result}"]
+        return "\n".join(body)
+
+    def test_last_result_wins_over_an_earlier_failure(self):
+        text = "烧写结果：失败\n" + "烧写bin文件\n" + "\n".join(
+            f"{index}. {name}" for index, name in enumerate(PARTS, 1)
+        ) + "\n烧写结果：成功\n"
+        graded = phases_module.hisi_burn_checks(self.burn(), text, 0, True)
+        self.assertTrue(graded["ok"])
+        self.assertEqual(graded["last_result"], "成功")
+        self.assertEqual(graded["attempts"], 2)
+        self.assertEqual(graded["parts"], PARTS)
+
+    def test_missing_partition_fails(self):
+        graded = phases_module.hisi_burn_checks(self.burn(), self.log(parts=PARTS[:-1]), 0, True)
+        self.assertFalse(graded["ok"])
+        self.assertFalse(graded["checks"]["onlyburn_parts"])
+
+    def test_garbled_result_can_only_pass_with_structural_evidence(self):
+        garbled = "烧写bin文件\n" + "\n".join(
+            f"{index}. {name}" for index, name in enumerate(PARTS, 1)
+        ) + "\n"
+        graded = phases_module.hisi_burn_checks(self.burn(), garbled, 0, True)
+        self.assertTrue(graded["ok"])
+        self.assertTrue(graded["structural_success"])
+        self.assertIsNone(graded["last_result"])
+        failed = phases_module.hisi_burn_checks(self.burn(), garbled, 1, True)
+        self.assertFalse(failed["ok"])
+
+    def test_structural_fallback_is_profile_opt_in(self):
+        burn = self.burn()
+        burn["allow_structural_success"] = False
+        garbled = "烧写bin文件\n" + "\n".join(
+            f"{index}. {name}" for index, name in enumerate(PARTS, 1)
+        ) + "\n"
+        graded = phases_module.hisi_burn_checks(burn, garbled, 0, True)
+        self.assertFalse(graded["ok"])
+
+    def test_structural_fallback_accepts_an_explicit_tool_stop(self):
+        garbled = "烧写bin文件\n" + "\n".join(
+            f"{index}. {name}" for index, name in enumerate(PARTS, 1)
+        ) + "\n"
+        stopped = phases_module.hisi_burn_checks(
+            self.burn(), garbled, None, True, tool_terminated=True
+        )
+        self.assertTrue(stopped["ok"])
+        self.assertTrue(stopped["structural_success"])
+        not_stopped = phases_module.hisi_burn_checks(
+            self.burn(), garbled, None, True, tool_terminated=False
+        )
+        self.assertFalse(not_stopped["ok"])
+
+
+class CleanupTests(unittest.TestCase):
+    class Handle:
+        def __init__(self):
+            self.writes = []
+            self.closed = False
+
+        def reset_input_buffer(self):
+            pass
+
+        def write(self, data):
+            self.writes.append(data)
+
+        def flush(self):
+            pass
+
+        def read(self, size):
+            return b"OK\r\n" if len(self.writes) == 1 else b""
+
+        def close(self):
+            self.closed = True
+
+    class SerialModule:
+        handle = None
+
+        @classmethod
+        def Serial(cls, *args, **kwargs):
+            cls.handle = CleanupTests.Handle()
+            return cls.handle
+
+    def test_cleanup_writes_pre_burn_commands_and_raw_log(self):
+        profile = Profile(T2B)
+        chip = profile.chips[1]
+        chip.cleanup = dict(chip.cleanup, read_s=0.0, command_gap_s=0.0, pre_wait_s=0.0)
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(phases_module, "serial_module", lambda: CleanupTests.SerialModule):
+                receipt = phases_module.phase_cleanup({"run_dir": tmp, "profile": profile}, chip)
+            raw = Path(receipt["raw_log"]).read_bytes()
+        self.assertEqual(receipt["verdict"], "PASS")
+        self.assertTrue(receipt["checks"]["commands_sent"])
+        self.assertIn(b"at+listen=listen flash clear 0x6013", raw)
+        self.assertIn(b"at+listen=listen flash clear 0x6014", raw)
+        self.assertIn(b"at+listen=listen flash show", raw)
+        self.assertEqual(len(CleanupTests.SerialModule.handle.writes), 3)
+
+
+if __name__ == "__main__":
+    unittest.main()
