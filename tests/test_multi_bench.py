@@ -628,7 +628,9 @@ class _FakePortLogger:
 
     def start(self) -> None:
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
-        self.log_path.write_text("AP Boot Ready !!!\n", encoding="utf-8", newline="\n")
+        self.log_path.parent.mkdir(parents=True, exist_ok=True)
+        with self.log_path.open("w", encoding="utf-8", newline="\n") as handle:
+            handle.write("AP Boot Ready !!!\n")
         self.lines = ["AP Boot Ready !!!"]
         self.bytes = 20
 

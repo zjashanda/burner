@@ -31,7 +31,7 @@ from core.bench import Audit, BenchError, BenchLock  # noqa: E402
 from core.commission import (CommissionError, apply_bench, assert_not_used,  # noqa: E402
                              check_manifest_pins, check_run_pins, consume, expiry_state, guard_write,
                              promote_profile, select_bench, write_measurement)  # noqa: E402
-from core.contract import SCHEMAS, now_bj  # noqa: E402
+from core.contract import SCHEMAS, now_bj, write_text_nl  # noqa: E402
 from core.device_snapshot import (DeviceSnapshotError, apply_snapshot,  # noqa: E402
                                   resolve_snapshot)
 from core.materials import MaterialsError, build_manifest  # noqa: E402
@@ -164,7 +164,7 @@ def _execute_step(ctx: dict, state: RunState, step: str) -> dict:
 def _write_receipt_file(ctx: dict, state: RunState, receipt: dict) -> Path:
     path = Path(ctx["run_dir"]) / "run.receipt.json"
     payload = {"schema": SCHEMAS["receipt"], **receipt}
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    write_text_nl(path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
     return path
 
 

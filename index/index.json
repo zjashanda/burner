@@ -1,7 +1,7 @@
 {
   "schema": "ark.skill-index.v1",
   "skill": "burner",
-  "skill_version": "1.6.0",
+  "skill_version": "1.6.2",
   "repo": "zjashanda/burner",
   "route_schema": "ark.skill-route.v1",
   "route_order": [
@@ -26,7 +26,7 @@
       "all",
       "receipt"
     ],
-    "install": "无第三方依赖（仓库不含 requirements.txt）；Python 3.10+",
+    "install": "无第三方依赖（仓库不含 requirements.txt）；Python 3.9+",
     "doc": "SKILL.md"
   },
   "capabilities": [
@@ -419,7 +419,7 @@
         "写阶段必须 --confirm-write"
       ],
       "evidence_schema": "burner-receipt/v1",
-      "version": "1.6.0",
+      "version": "1.6.2",
       "status": "active"
     }
   ],
@@ -944,6 +944,6 @@
     "task_dir_owner": "lstest",
     "note": "burner 只写烧录产物，不负责建整套任务目录"
   },
-  "updated_at": "2026-12-14 00:00:00",
-  "updated_by": "PRD-0020 / NOAH-BURN-OTA-T2B"
+  "updated_at": "2026-12-14 10:40:00",
+  "updated_by": "PRD-0021 / NOAH-625"
 }

@@ -260,6 +260,35 @@ class Chip:
                 raise ProfileError(f"{where}.verify.expect is required for a measured profile")
         if not isinstance(self.verify.get("window_s"), (int, float)) or self.verify["window_s"] <= 0:
             raise ProfileError(f"{where}.verify.window_s must be a positive number")
+        probe = self.verify.get("probe")
+        if probe is not None:
+            if not isinstance(probe, dict):
+                raise ProfileError(f"{where}.verify.probe must be an object")
+            unknown = set(probe) - {"command", "line_ending", "delay_s", "attempts", "retry_delay_s"}
+            if unknown:
+                raise ProfileError(f"{where}.verify.probe has unknown keys: {sorted(unknown)}")
+            command = _need(probe, "command", f"{where}.verify.probe")
+            if not isinstance(command, str) or not command.strip():
+                raise ProfileError(f"{where}.verify.probe.command must be a non-empty string")
+            if str(probe.get("line_ending") or "crlf") not in {"crlf", "lf", "cr", "none"}:
+                raise ProfileError(f"{where}.verify.probe.line_ending must be crlf/lf/cr/none")
+            delay = probe.get("delay_s", 8.0)
+            attempts = probe.get("attempts", 1)
+            retry = probe.get("retry_delay_s", 2.0)
+            if not _is_number(delay) or delay < 0:
+                raise ProfileError(f"{where}.verify.probe.delay_s must be a non-negative number")
+            if not _is_int(attempts) or not 1 <= attempts <= 5:
+                raise ProfileError(f"{where}.verify.probe.attempts must be an int from 1 to 5")
+            if not _is_number(retry) or retry < 0:
+                raise ProfileError(f"{where}.verify.probe.retry_delay_s must be a non-negative number")
+            window = float(self.verify["window_s"])
+            if delay >= window:
+                raise ProfileError(f"{where}.verify.probe.delay_s must be smaller than window_s")
+            if delay + (attempts - 1) * retry >= window:
+                raise ProfileError(
+                    f"{where}.verify.probe attempts must leave time to read the response within window_s")
+            if not str(self.transport.get("log_port") or "").strip():
+                raise ProfileError(f"{where}.verify.probe needs transport.log_port")
 
     def _validate_csk6(self, where: str, control: dict) -> None:
         """CSK6 acceptance is mechanical: write size + device MD5 + markers + exit 0.

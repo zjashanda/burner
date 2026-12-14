@@ -212,6 +212,7 @@ class PortLogger(threading.Thread):
         self.lines: list[str] = []
         self.bytes = 0
         self.error = ""
+        self._serial = None
 
     def run(self) -> None:
         serial = serial_module()
@@ -220,23 +221,29 @@ class PortLogger(threading.Thread):
             while not self.stop_event.is_set():
                 try:
                     with serial.Serial(self.port, self.baud, timeout=0.2) as port:
-                        port.reset_input_buffer()
-                        self.error = ""
-                        buf = b""
-                        while not self.stop_event.is_set():
-                            chunk = port.read(8192)
-                            if not chunk:
-                                continue
+                        try:
+                            port.reset_input_buffer()
                             with self.lock:
-                                self.bytes += len(chunk)
-                            buf += chunk
-                            while b"\n" in buf:
-                                raw, buf = buf.split(b"\n", 1)
-                                line = clean(raw.decode("utf-8", "replace"))
+                                self._serial = port
+                            self.error = ""
+                            buf = b""
+                            while not self.stop_event.is_set():
+                                chunk = port.read(8192)
+                                if not chunk:
+                                    continue
                                 with self.lock:
-                                    self.lines.append(line)
-                                handle.write(f"[{now_bj()}] {line}\n")
-                                handle.flush()
+                                    self.bytes += len(chunk)
+                                buf += chunk
+                                while b"\n" in buf:
+                                    raw, buf = buf.split(b"\n", 1)
+                                    line = clean(raw.decode("utf-8", "replace"))
+                                    with self.lock:
+                                        self.lines.append(line)
+                                    handle.write(f"[{now_bj()}] {line}\n")
+                                    handle.flush()
+                        finally:
+                            with self.lock:
+                                self._serial = None
                 except Exception as exc:  # noqa: BLE001 - surfaced in the phase receipt
                     self.error = f"{type(exc).__name__}: {exc}"
                     handle.write(f"[{now_bj()}] ### PORT_ERROR {self.error}\n")
@@ -255,6 +262,23 @@ class PortLogger(threading.Thread):
         regex = re.compile(pattern, re.I)
         with self.lock:
             return [line for line in self.lines if regex.search(line)]
+
+    def write(self, data: bytes) -> int:
+        """Write through the port owned by this logger.
+
+        ``phase_verify`` may need to ask the device for a value that is not
+        printed in the boot banner (for example the VenusA ``version``
+        command). Opening a second ``serial.Serial`` for the same COM port is
+        not reliable on Windows, so the probe reuses the logger's handle.
+        """
+        with self.lock:
+            port = self._serial
+        if port is None:
+            raise BenchError(f"port {self.port} is not open for writing")
+        with self.lock:
+            written = port.write(data) or 0
+            port.flush()
+        return int(written)
 
 
 def run_tool(argv: list[str], cwd: Path, timeout_s: float) -> dict:

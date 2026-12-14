@@ -104,7 +104,14 @@
           "venusa_app"
         ],
         "expect": "35.03.01.01.45.26.10.04.00.08",
-        "window_s": 45
+        "window_s": 45,
+        "probe": {
+          "command": "version",
+          "line_ending": "crlf",
+          "delay_s": 8.0,
+          "attempts": 2,
+          "retry_delay_s": 2.0
+        }
       },
       "recover": {
         "required": false

@@ -146,6 +146,19 @@ def write_json(path: Path, payload: dict[str, Any]) -> Path:
     return path
 
 
+def write_text_nl(path: Path, text: str) -> Path:
+    """Write UTF-8 text with LF endings; works on Python 3.9+.
+
+    ``Path.write_text(..., newline=...)`` is a 3.10+ API. The pvm1003 node
+    still runs 3.9.18, so all receipt/log writers go through ``open`` instead.
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="\n") as handle:
+        handle.write(text)
+    return path
+
+
 def clean(text: str) -> str:
     return ANSI.sub("", text).replace("\r", "").strip()
 

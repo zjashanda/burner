@@ -12,7 +12,7 @@
     "OTA/升级后的稳定性与上下电观察（交给 lstest）",
     "知识、方法、缺陷沉淀（交给 ark-kb）"
   ],
-  "version": "1.6.0",
+  "version": "1.6.2",
   "index": {
     "machine": "index/index.json",
     "human": "index/README.md",
@@ -26,6 +26,6 @@
     "asset_manifest": "assets/manifest.json"
   },
   "routing_contract": "agents read index/index.json first, then route capability -> skill -> chip -> project -> profile -> workflow; never guess a profile or tool",
-  "updated_at": "2026-12-14 00:00:00",
-  "updated_by": "PRD-0020 / NOAH-BURN-OTA-T2B"
+  "updated_at": "2026-12-14 10:40:00",
+  "updated_by": "PRD-0021 / NOAH-625"
 }

@@ -280,7 +280,9 @@ class FakePortLogger:
     def start(self) -> None:
         self.started = True
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
-        self.log_path.write_text("AP Boot Ready !!!\n", encoding="utf-8", newline="\n")
+        self.log_path.parent.mkdir(parents=True, exist_ok=True)
+        with self.log_path.open("w", encoding="utf-8", newline="\n") as handle:
+            handle.write("AP Boot Ready !!!\n")
         self.lines = ["AP Boot Ready !!!"]
         self.bytes = 20
 
@@ -448,8 +450,7 @@ class Csk6IndexTests(unittest.TestCase):
         self.assertNotIn("oss://", json.dumps(asset))
 
     def test_index_and_manifest_share_the_skill_version(self):
-        self.assertEqual(load(INDEX)["skill_version"], "1.6.0")
-        self.assertEqual(load(MANIFEST)["version"], "1.6.0")
+        self.assertEqual(load(INDEX)["skill_version"], load(MANIFEST)["version"])
 
 
 if __name__ == "__main__":

@@ -75,8 +75,27 @@ profile 是完整的现场描述，**没有任何继承机制**。加载器拒�
 | `transport` | `log_port` / `log_baud` / `burn_port` / `burn_baud` |
 | `burn.driver` | `venusa-uart` / `hisi-burntool` / `csk6-uart`（已实现）；`csk6-batch` 未实测，measured profile 直接拒绝 |
 | `burn.tool` / `burn.image` | 资产 id，指向 `assets/manifest.json`，不是路径 |
-| `verify` | `version_key`、`require_keys`、`expect`、`window_s`、可选 `cross_check` |
+| `verify` | `version_key`、`require_keys`、`expect`、`window_s`、可选 `cross_check`、可选 `probe` |
 | `recover` | `required`、`driver`（`ftm-clear` / `power-cycle` / `none`）、`before_verify` |
+
+`verify.probe`（可选，默认关闭）：当目标值只在控制台命令回显中出现、启动横幅不会主动打印时声明。
+
+```json
+"probe": {
+  "command": "version",
+  "line_ending": "crlf",
+  "delay_s": 8.0,
+  "attempts": 2,
+  "retry_delay_s": 2.0
+}
+```
+
+- `command` 只能是对设备的只读查询；探测复用该芯片 `transport.log_port` 的 `PortLogger` 句柄，
+  不会另开第二个 COM 口。
+- `steps/verify-*.json#probe` 记录 `command`、`port`、`line_ending` 和每次发送的 `at` / `bytes_written`；
+  设备回显仍进入原有 `serial_logs/verify-*_*.log`，由 `parse_versions` 解析。
+- `delay_s + (attempts - 1) * retry_delay_s` 必须小于 `window_s`；探测失败按现有 FAIL 处理，不伪造 PASS。
+- 启动横幅已经能抓到的版本不要加 `probe`；HISI 的 boot 验证保持纯被动。
 
 驱动细节：
 

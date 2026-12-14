@@ -28,6 +28,7 @@ description: VenusA/CSK 与 HISI/HI3863 双芯片统一烧录 Skill。按 profil
 8. **时间只写北京时间、不带时区**：`YYYY-MM-DD HH:MM:SS`（空格分隔、秒级）；`T`、小数秒、`+08:00`、`Z`、RFC3339 都是违约；设备原始时间只能原样进 `raw_*` 字段（见 `references/result-contract.md`）。
 9. **凭据只来自环境变量**：Skill / manifest / 日志 / 回执里出现 token、密码、私钥即加载失败。
 10. **设备端口只从 device-io 的 JSON 读取**：传 `--device-snapshot` 后端口全部来自该文档，解析失败即退出（码 2），绝不回落到 profile 里的旧端口；不传则保持原有 profile 行为。本 Skill 不自行枚举 USB/串口。
+11. **平台智能体必须走统一运行时**：平台/节点智能体执行本 Skill 时，所有 `python` 示例都要替换为 `<repos>\ark-node\bin\ark-python.ps1`（Linux：`<repos>/ark-node/bin/ark-python.sh`），并在首次执行前跑 `--check`，把 JSON 写入 `plan.md`。burner 本身不绑定 venv，独立用户仍可用任意 Python 3.9+ 直接执行；`--check` 失败按 `BLOCKED_RUNTIME_UNAVAILABLE` 停止，不回退系统 Python。
 
 ## 快速开始
 
@@ -116,7 +117,7 @@ python scripts\burn.py all --profile ... --run-dir ... --device-snapshot role-ma
 | `cleanup:<chip>` | 仅 `cleanup.required` 的烧录 profile：在 `burn:<chip>` 之前发送声明的清理命令，保留原始回执 | `steps/cleanup-*.json`、`serial_logs/cleanup-*.log` |
 | `boot:<chip>` | 仅 `boot.required` 的芯片：断电 → boot strap → 上电 → 撤 strap | `steps/boot-*.json`、`reset_log.jsonl` |
 | `burn:<chip>` | `venusa-uart`：`Uart_Burn_Tool`（按 profile 的 `argv_template`，`.img` 可带 `-a`，`.hex` 自动去掉）；`hisi-burntool`：`BurnTool -com -bin -signalbaud -chiptype -onlyburn` + 断电上电；`csk6-uart`：`Uart_Burn_Tool` + WRITE SIZE / 设备 MD5 / 4 标记判定（`burn.pre_power_cycle=true` 时按 `control.timing.power_sequence` 先上下电或先开串口再上下电，并镜像日志口） | `steps/burn-*.json`、`tool_logs/tool_*.log`、`serial_logs/burn-*.log`、BurnTool `optLog` |
-| `verify:<chip>` | 断电上电，抓串口版本，按 `verify.expect` 判定 | `steps/verify-*.json`、`serial_logs/verify-*_*.log` |
+| `verify:<chip>` | 断电上电，抓串口版本；声明 `verify.probe` 时先发只读命令再抓回显，按 `verify.expect` 判定 | `steps/verify-*.json`、`serial_logs/verify-*_*.log` |
 | `recover:<chip>` | `ftm-clear`（`AT+FTM=0`）或 `power-cycle`；`before_verify` 决定顺序 | `steps/recover-*.json` |
 | `receipt` | 汇总所有步骤 + 资产 + reset_log + 产物 SHA-256 | `run.receipt.json` |
 
@@ -167,7 +168,7 @@ python tools\time_lint.py --gate            # 时间契约：0 违规才算过�
 2. **fw.img 写 `0x0`**：16 MiB 全镜像；`0x40000` 是 `venusa.bin` 的分区地址。
 3. **BurnTool 默认端口是 COM6（控制台）**：必须显式 `-com:4`，不要直接跑包里的 bat。
 4. **BurnTool 的 stdout 为空是常态**：成功证据在 `BurnTool_Gold\optLog\optLog_*.txt`（最后一条 `烧写结果` + 8/8 `onlyburn` 分区），不在 stdout。旧 T2B 流程在结果出现后 Ctrl+C 终止工具；本 Skill 把“显式终止”记录为 `tool_terminated`，可用于 ACP-1252 乱码时的结构化成功，但工具崩溃/未终止不算成功。
-5. **CSK 串口平时静默**：preflight 读不到版本不等于设备异常；版本证据以 `boot:venusa`/`verify:venusa` 后的启动横幅为准。
+5. **CSK 串口平时静默**：preflight 读不到版本不等于设备异常；版本证据以 `boot:venusa`/`verify:venusa` 后的启动横幅为准。若版本只在命令回显中出现，必须在 profile 声明 `verify.probe` 主动查询，不能靠被动窗口猜。
 6. **两台并发 = 双方失败**：CSK 烧录需要独占 boot strap 与 COM3；由 `BenchLock` 兜底。
 7. **CSK6 台架的 COM 编号跟着节点变**：同一台 CH344 dev01 在 win003 与 win005 上编号完全不同，
    把另一节点的映射抄过来会把日志口当烧录口（`kb-knowledge-99ced0adc4e3`）。运行时必须传 `--device-snapshot`。
@@ -182,6 +183,9 @@ python tools\time_lint.py --gate            # 时间契约：0 违规才算过�
     的 `timing` 与 `reset_log.jsonl` 的事件行，`checks.connect_marker` 不过即 FAIL。默认仍是 `power_then_connect`。
 11. **一台台架的 approval_ref 不是重试许可证**：ledger 按 bench 记录，某台一旦 `write_started`，同一台换新
     `approval_ref` 也一律拒绝（NOAH-267：每台最多 1 次，失败切下一台）。
+12. **不是所有版本号都会主动打印**：NOAH-625 的 T2B VenusA 启动横幅只有 `boot version` 和 `VER:`，
+    `Project Version` 只在收到 `version` 命令后回显；2.9.14 的被动 verify 因此在烧录成功后误判 FAIL。
+    这类信息必须用 `verify.probe`（只读命令 + 端口 + 延迟/重试）取证，PROBE 证据写入 `steps/verify-*.json`。
 
 ## 基线验收（2026-11-10 / pvm1005）
 

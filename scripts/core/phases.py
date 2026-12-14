@@ -25,11 +25,11 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .bench import (BenchError, PortLogger, open_control, power_cycle, run_tool,
-                    run_tool_watched, send_control, serial_module)
+from .bench import (BenchError, PortLogger, line_end_bytes, open_control, power_cycle,
+                    run_tool, run_tool_watched, send_control, serial_module)
 from .commission import bench_device, check_run_pins
 from .contract import (SCHEMAS, TIME_CONTRACT, classify_asr, now_bj, parse_versions,
-                       read_text_any, sha256_file)
+                       read_text_any, sha256_file, write_text_nl)
 from .device_snapshot import com_number
 from .state import RECEIPT, plan_steps
 
@@ -39,7 +39,7 @@ def _step_receipt(ctx: dict, step: str, receipt: dict) -> Path:
     path = Path(ctx["run_dir"]) / "steps" / f"{name}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = {"schema": SCHEMAS["phase"], "step": step, "at": now_bj(), **receipt}
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    write_text_nl(path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
     return path
 
 
@@ -292,7 +292,7 @@ def _burn_venusa(ctx: dict, chip) -> dict:
     markers = {marker: marker in result["output"] for marker in burn.get("success_markers") or []}
     log_path = Path(ctx["run_dir"]) / "tool_logs" / f"tool_{chip.id}.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)
-    log_path.write_text(result["output"], encoding="utf-8", newline="\n")
+    write_text_nl(log_path, result["output"])
     ok = result["rc"] == 0 and bool(markers) and all(markers.values())
     return {
         "chip": chip.id, "driver": chip.driver, "tool": str(tool), "tool_sha256": sha256_file(tool),
@@ -599,7 +599,7 @@ def _burn_csk6_tool(ctx: dict, chip, argv: list[str], tool: Path, burn: dict,
     if pre_cycle:
         power["timeline"] = timeline
     log_path.parent.mkdir(parents=True, exist_ok=True)
-    log_path.write_text(result["output"], encoding="utf-8", newline="\n")
+    write_text_nl(log_path, result["output"])
     return result, power, timing
 
 
@@ -716,7 +716,8 @@ def phase_burn(ctx: dict, chip) -> dict:
 # ---------------------------------------------------------------- verify
 
 
-def _capture_window(ctx: dict, step: str, window_s: float) -> dict:
+def _capture_window(ctx: dict, step: str, window_s: float,
+                    probe: dict | None = None, probe_chip: str | None = None) -> dict:
     profile = ctx["profile"]
     loggers = []
     for chip in profile.chips:
@@ -732,20 +733,50 @@ def _capture_window(ctx: dict, step: str, window_s: float) -> dict:
         power = power_cycle(handle, profile, step, ctx["audit"])
     finally:
         handle.close()
-    time.sleep(window_s)
+    started = time.monotonic()
+    probe_receipt = None
+    if probe:
+        command = str(probe["command"])
+        line_ending = str(probe.get("line_ending") or "crlf")
+        delay = float(probe.get("delay_s", 8.0))
+        attempts = int(probe.get("attempts", 1))
+        retry = float(probe.get("retry_delay_s", 2.0))
+        logger = next((item for chip_id, item in loggers if chip_id == probe_chip), None)
+        if logger is None:
+            raise BenchError(f"verify probe chip {probe_chip!r} has no log port")
+        time.sleep(min(delay, max(0.0, window_s - 0.5)))
+        payload = command.encode("ascii") + line_end_bytes(line_ending)
+        sent = []
+        for attempt in range(attempts):
+            if time.monotonic() - started >= window_s:
+                break
+            written = logger.write(payload)
+            sent.append({"at": now_bj(), "bytes_written": written})
+            if attempt + 1 < attempts:
+                remaining = max(0.0, window_s - (time.monotonic() - started))
+                time.sleep(min(retry, remaining))
+        probe_receipt = {"command": command, "port": logger.port, "line_ending": line_ending,
+                         "attempts": sent}
+    elapsed = time.monotonic() - started
+    if elapsed < window_s:
+        time.sleep(window_s - elapsed)
     for _, logger in loggers:
         logger.stop_event.set()
     time.sleep(0.8)
     captured = {chip_id: logger.snapshot() for chip_id, logger in loggers}
     lines = [line for _, logger in loggers for line in logger.lines]
-    return {"power_cycle": power, "captured": captured, "versions": parse_versions(lines),
-            "asr": classify_asr(lines)}
+    result = {"power_cycle": power, "captured": captured, "versions": parse_versions(lines),
+              "asr": classify_asr(lines)}
+    if probe_receipt is not None:
+        result["probe"] = probe_receipt
+    return result
 
 
 def phase_verify(ctx: dict, chip) -> dict:
     started = now_bj()
     window = float(chip.verify.get("window_s", 40))
-    captured = _capture_window(ctx, f"verify:{chip.id}", window)
+    probe = chip.verify.get("probe")
+    captured = _capture_window(ctx, f"verify:{chip.id}", window, probe=probe, probe_chip=chip.id)
     versions = captured["versions"]
     version_key = str(chip.verify.get("version_key") or "")
     require_keys = list(chip.verify.get("require_keys") or [])
@@ -1058,5 +1089,5 @@ def safe_recover(ctx: dict, reason: str) -> dict:
     path = Path(ctx["run_dir"]) / "recover" / "safe-recover.json"
     payload = {"started_at": started, "reason": reason, "command": record, "ok": record["receipt_ok"]}
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    write_text_nl(path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
     return payload
