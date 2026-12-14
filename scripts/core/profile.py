@@ -129,6 +129,12 @@ class Chip:
         if not isinstance(burn, dict):
             raise ProfileError(f"{where}.burn must be an object")
         self.burn = burn
+        for key in ("kick_delay_s", "cut_to_restore_s"):
+            value = burn.get(key)
+            if value is None:
+                continue
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+                raise ProfileError(f"{where}.burn.{key} must be a non-negative number")
         self.driver = str(_need(burn, "driver", f"{where}.burn"))
         if self.driver not in DRIVERS:
             raise ProfileError(f"{where}.burn.driver must be one of {sorted(DRIVERS)}, got {self.driver!r}")

@@ -307,7 +307,9 @@ def _burn_venusa(ctx: dict, chip) -> dict:
 
 
 OPT_RESULT = re.compile(r"烧写结果\s*[：:]\s*(成功|失败)")
-NUMBERED_PART = re.compile(r"(?m)^\s*\d+\.\s*([^\r\n]+?)\s*$")
+NUMBERED_PART = re.compile(r"(?m)^\s*(\d+)\.\s*([^\r\n]+?)\s*$")
+PARTITION_HEADER = re.compile(r"(?mi)^\s*(?:烧写bin文件|\?+bin\?+)\s*:?\s*$")
+PARTITION_STOP = re.compile(r"(?mi)^\s*(?:COM\??\s*:|烧写结果|\?{2,}\s*:)")
 
 
 def optlog_last_result(text: str) -> tuple[str, int]:
@@ -316,20 +318,40 @@ def optlog_last_result(text: str) -> tuple[str, int]:
     return (matches[-1] if matches else ""), len(matches)
 
 
+def _last_numbered_block(text: str) -> list[str]:
+    """Return the last contiguous numbered block in a garbled optLog."""
+    last: list[str] = []
+    current: list[str] = []
+    previous: int | None = None
+    for match in NUMBERED_PART.finditer(text or ""):
+        index = int(match.group(1))
+        name = match.group(2).strip()
+        if previous is not None and index == previous + 1:
+            current.append(name)
+        else:
+            current = [name]
+        previous = index
+        last = list(current)
+    return last
+
+
 def optlog_parts(text: str) -> list[str]:
     """Parse the numbered partition list from the last ``烧写bin文件`` block.
 
     BurnTool keeps retries in one optLog. The last block is the attempt that
     decides the run; older blocks stay in the raw file but must not be mixed
-    into the current partition set.
+    into the current partition set. On an ACP-1252 host the Chinese heading is
+    written as ``??bin??:``, so the same block must also be found without the
+    literal heading. An incomplete final block is returned as-is and therefore
+    still fails the exact-partition check.
     """
-    position = (text or "").rfind("烧写bin文件")
-    if position < 0:
-        return []
-    tail = text[position:]
-    stops = [index for index in (tail.find("COM口"), tail.find("烧写结果")) if index >= 0]
-    section = tail[:min(stops)] if stops else tail
-    return [match.group(1).strip() for match in NUMBERED_PART.finditer(section)]
+    headers = list(PARTITION_HEADER.finditer(text or ""))
+    if not headers:
+        return _last_numbered_block(text)
+    tail = text[headers[-1].end():]
+    stop = PARTITION_STOP.search(tail)
+    section = tail[:stop.start()] if stop else tail
+    return [match.group(2).strip() for match in NUMBERED_PART.finditer(section)]
 
 
 def _last_token_position(text: str, tokens: list[str]) -> int:
@@ -377,6 +399,19 @@ def hisi_burn_checks(burn: dict, opt_text: str, tool_exit: int | None,
             "ok": all(checks.values())}
 
 
+def _hisi_failure_reason(checks: dict, tool_exit: int | None,
+                         parts: list[str], expected_parts: list[str]) -> str:
+    if not checks.get("power_receipts"):
+        return "power relay receipt failed"
+    if not checks.get("onlyburn_parts"):
+        return f"onlyburn partition evidence incomplete ({len(parts)}/{len(expected_parts)})"
+    if not checks.get("success_tokens"):
+        if tool_exit not in (0, None):
+            return f"BurnTool exited with code {tool_exit} before confirming success"
+        return "BurnTool optLog did not confirm success"
+    return "BurnTool burn checks failed"
+
+
 def _popen_group_kwargs() -> dict[str, Any]:
     """Start BurnTool in its own group so Ctrl+C reaches only the tool."""
     if os.name == "nt":
@@ -422,12 +457,25 @@ def _stop_tool(proc: subprocess.Popen, timeout_s: float = 10.0) -> dict[str, Any
                 "error": f"{type(exc).__name__}: {exc}"}
 
 
+def hisi_power_timing(burn: dict) -> tuple[float, float]:
+    """Return the measured BurnTool start and power-cycle timing in seconds."""
+    try:
+        kick = float(burn.get("kick_delay_s", 0.8))
+        cut = float(burn.get("cut_to_restore_s", 2.0))
+    except (TypeError, ValueError) as exc:
+        raise BenchError(f"invalid HISI power timing: {exc}") from exc
+    if kick < 0 or cut < 0:
+        raise BenchError("HISI power timing must be non-negative")
+    return kick, cut
+
+
 def _burn_hisi(ctx: dict, chip) -> dict:
     profile = ctx["profile"]
     tool = ctx["assets"].resolve(chip.tool_asset, ctx.get("material_dir"), ctx.get("cache_dir"))
     binary = ctx["assets"].resolve(chip.image_asset, ctx.get("material_dir"), ctx.get("cache_dir"))
     check_run_pins(profile, ctx.get("commissioning"), chip, tool, binary)
     burn = chip.burn
+    kick_delay_s, cut_to_restore_s = hisi_power_timing(burn)
     argv = [str(tool), f"-com:{com_number(chip.transport['burn_port'])}", f"-bin:{binary}",
             f"-signalbaud:{burn.get('signal_baud')}"]
     if burn.get("chip_type") not in (None, ""):
@@ -443,11 +491,11 @@ def _burn_hisi(ctx: dict, chip) -> dict:
         proc = subprocess.Popen(argv, cwd=str(Path(tool).parent), stdout=sink,
                                 stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                 **_popen_group_kwargs())
-    time.sleep(1.5)
+    time.sleep(kick_delay_s)
     handle = open_control(profile)
     try:
         cut = send_control(handle, profile, f"burn:{chip.id}", profile.commands["power_cut"], ctx["audit"])
-        time.sleep(3.0)
+        time.sleep(cut_to_restore_s)
         restore = send_control(handle, profile, f"burn:{chip.id}", profile.commands["power_restore"], ctx["audit"])
     finally:
         handle.close()
@@ -510,7 +558,7 @@ def _burn_hisi(ctx: dict, chip) -> dict:
     handle = open_control(profile)
     try:
         cut2 = send_control(handle, profile, f"burn:{chip.id}", profile.commands["power_cut"], ctx["audit"])
-        time.sleep(3.0)
+        time.sleep(cut_to_restore_s)
         restore2 = send_control(handle, profile, f"burn:{chip.id}", profile.commands["power_restore"], ctx["audit"])
     finally:
         handle.close()
@@ -540,9 +588,10 @@ def _burn_hisi(ctx: dict, chip) -> dict:
         "signal_baud": burn.get("signal_baud"), "chip_type": burn.get("chip_type"),
         "onlyburn_parts": list(burn.get("onlyburn_parts") or []),
         "power": {"cut": cut, "restore": restore, "cut2": cut2, "restore2": restore2},
+        "power_timing": {"kick_delay_s": kick_delay_s, "cut_to_restore_s": cut_to_restore_s},
         "checks": checks,
         "verdict": "PASS" if ok else "FAIL",
-        "reason": "" if ok else "BurnTool optLog did not confirm success or a power receipt failed",
+        "reason": "" if ok else _hisi_failure_reason(checks, tool_exit, parts, expected_parts),
     }
 
 

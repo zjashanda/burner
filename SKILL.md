@@ -167,7 +167,7 @@ python tools\time_lint.py --gate            # 时间契约：0 违规才算过�
 1. **HISI 烧完出现 “Flash Init Fail 0x80001341” 不是烧坏**：BurnTool 把芯片留在 FTM 工厂模式。TCL 台架按 `115200` 发 `AT+FTM=0`；T2A/T2B 台架按实测 `921600`，且先上下电、等待约 5 秒再发，随后再上下电。本 Skill 把这一步做成 `recover:hisi`。
 2. **fw.img 写 `0x0`**：16 MiB 全镜像；`0x40000` 是 `venusa.bin` 的分区地址。
 3. **BurnTool 默认端口是 COM6（控制台）**：必须显式 `-com:4`，不要直接跑包里的 bat。
-4. **BurnTool 的 stdout 为空是常态**：成功证据在 `BurnTool_Gold\optLog\optLog_*.txt`（最后一条 `烧写结果` + 8/8 `onlyburn` 分区），不在 stdout。旧 T2B 流程在结果出现后 Ctrl+C 终止工具；本 Skill 把“显式终止”记录为 `tool_terminated`，可用于 ACP-1252 乱码时的结构化成功，但工具崩溃/未终止不算成功。
+4. **BurnTool 的 stdout 为空是常态**：成功证据在 `BurnTool_Gold\optLog\optLog_*.txt`，不在 stdout。中文系统正常时标题是 `烧写bin文件`；本机 ANSI 代码页可能写成 `??bin??:`，解析器两种都认，但必须仍有精确 8/8 `onlyburn` 分区、无失败词，并且工具 exit=0 或被流程显式终止。旧 T2B 流程在结果出现后 Ctrl+C 终止工具，本 Skill 把“显式终止”记录为 `tool_terminated`；工具 exit=5 或崩溃即使分区名齐全也必须 FAIL。
 5. **CSK 串口平时静默**：preflight 读不到版本不等于设备异常；版本证据以 `boot:venusa`/`verify:venusa` 后的启动横幅为准。若版本只在命令回显中出现，必须在 profile 声明 `verify.probe` 主动查询，不能靠被动窗口猜。
 6. **两台并发 = 双方失败**：CSK 烧录需要独占 boot strap 与 COM3；由 `BenchLock` 兜底。
 7. **CSK6 台架的 COM 编号跟着节点变**：同一台 CH344 dev01 在 win003 与 win005 上编号完全不同，
@@ -186,6 +186,10 @@ python tools\time_lint.py --gate            # 时间契约：0 违规才算过�
 12. **不是所有版本号都会主动打印**：NOAH-625 的 T2B VenusA 启动横幅只有 `boot version` 和 `VER:`，
     `Project Version` 只在收到 `version` 命令后回显；2.9.14 的被动 verify 因此在烧录成功后误判 FAIL。
     这类信息必须用 `verify.probe`（只读命令 + 端口 + 延迟/重试）取证，PROBE 证据写入 `steps/verify-*.json`。
+13. **HISI 要按旧台架的 BurnTool Boot 窗口给电**：NOAH-625 旧 `auto_burn.py` 是启动 BurnTool 后
+    `800 ms` 断电、断电到上电 `2000 ms`；T2B 用 1.5 s/3.0 s 时 BurnTool exit=5、optLog 只有
+    `????:??,5`，是没进 WS63 Boot 窗口。T2A/T2B profile 的 `kick_delay_s`/`cut_to_restore_s`
+    必须保留这两个实测值；换台架要重新测量，不能把 3 秒当成通用值。
 
 ## 基线验收（2026-11-10 / pvm1005）
 

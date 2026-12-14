@@ -1,7 +1,7 @@
 {
   "schema": "ark.skill-index.v1",
   "skill": "burner",
-  "skill_version": "1.6.2",
+  "skill_version": "1.6.3",
   "repo": "zjashanda/burner",
   "route_schema": "ark.skill-route.v1",
   "route_order": [
@@ -930,7 +930,7 @@
       "tool": "Uart_Burn_Tool（任务现场）+ BurnTool_Gold（任务现场）",
       "firmware": "Midea VenusA/WS63 T2B/T2A 现场包（materials manifest 记录 bytes/SHA-256）",
       "status": "measured",
-      "evidence": "旧 auto_burn.py 实测语义 + 2.9.12 OTA 台架；2.9.14 pvm1003 平台首跑待回执"
+      "evidence": "旧 auto_burn.py 实测语义 + 2.9.12 OTA 台架；NOAH-625 2.9.14 实机失败证据；PRD-0023 回填 800ms/2000ms 与 ACP 乱码解析"
     }
   ],
   "task_dir_contract": {
@@ -944,6 +944,6 @@
     "task_dir_owner": "lstest",
     "note": "burner 只写烧录产物，不负责建整套任务目录"
   },
-  "updated_at": "2026-12-14 10:40:00",
-  "updated_by": "PRD-0021 / NOAH-625"
+  "updated_at": "2026-12-14 14:30:00",
+  "updated_by": "PRD-0023 / NOAH-625"
 }

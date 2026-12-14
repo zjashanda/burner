@@ -150,6 +150,8 @@
         "tool": "t2a-ws63-burntool-gold",
         "image": "t2a-ws63-fwpkg",
         "signal_baud": 1000000,
+        "kick_delay_s": 0.8,
+        "cut_to_restore_s": 2.0,
         "onlyburn_parts": [
           "root_loaderboot_sign.bin",
           "root_params_sign.bin",

@@ -102,7 +102,9 @@ profile 是完整的现场描述，**没有任何继承机制**。加载器拒�
 - `venusa-uart`：`Uart_Burn_Tool.exe -b <burn_baud> -p <burn_port> -f <image> [-l -m -d -s] -a <image_addr>`，
   `image_addr` 必须是 `0x...`；成功标记来自工具输出（`MD5 CHECK SUCCESS`、`FLASH DOWNLOAD SUCCESS`）。
 - `hisi-burntool`：`BurnTool.exe -com:<n> -bin:<file> -signalbaud:<baud> -chiptype:<id> -onlyburn:<part>...`，
-  成功/失败词来自 optLog（默认 `成功`/`完成`、`失败`）。
+  成功/失败词来自 optLog（默认 `成功`/`完成`、`失败`）。`burn.kick_delay_s` 是启动工具到断电的秒数，
+  `burn.cut_to_restore_s` 是断电到上电的秒数；默认 `0.8/2.0`，来自 NOAH-625 旧 `auto_burn.py` 的
+  `800 ms/2000 ms` 实测。换台架必须重新测量，二者都必须是非负数字。
 - `csk6-uart`：CSK6 CH344 台架的 `Uart_Burn_Tool`。默认参数与 `venusa-uart` 同族
   （`-b <burn_baud> -p <burn_port> -f <image> -a <image_addr>`），实测参数不同时用 `burn.argv_template`
   覆盖（占位符 `{tool}` `{baud}` `{port}` `{image}` `{addr}`）。measured profile 必须同时给出：
@@ -240,7 +242,10 @@ draft profile 的写阶段一律拒绝，而 measured 必须给出的 `expected_
    与全部控制回执，以及 `resources`（证据体积、磁盘余量、工具 exit/超时、串口日志字节数）；
    `complete=false` + `missing` 会写明缺哪项。
    CSK6/VenusA 按 flash 数字判定（exit 0 + 4 标记 + WRITE SIZE + 设备 MD5）；
-   HISI 按最后一条 `烧写结果` + 8/8 `onlyburn` 分区 + 4 条上下电回执判定；BurnTool 的 exit code 只记录不判分。ACP-1252 乱码导致结果行不可读时，只有 profile 显式 `allow_structural_success=true` 且 8/8 分区、无失败词、工具已被显式终止，才允许结构化成功。
+   HISI 按最后一条 `烧写结果` + 8/8 `onlyburn` 分区 + 4 条上下电回执判定。BurnTool 正常退出时
+   exit=0 也是有效证据；exit=5/崩溃不能判 PASS。ACP-1252 乱码导致标题变成 `??bin??:`、结果行不可读时，
+   只有 profile 显式 `allow_structural_success=true` 且 8/8 分区、无失败词、工具 exit=0 或已被流程显式终止，
+   才允许结构化成功；缺分区或工具非零退出仍然 FAIL。
 4. `burn.py promote --profile <draft> --from <commissioning.receipt.json> --out <measured.json>`：   只把回执里的值搬进 profile（`expected_write_bytes`、`expected_md5`、`verify.expect`、`window_s`、
    `control.timing.cycle_hold_s`、缺失的 `transport.burn_baud`/`burn_port`、`burn.image_addr`，以及 HISI 实际
    argv 里的 `-signalbaud` / `-chiptype` / `-onlyburn`），然后 `status` 改 `measured`、删掉 `commissioning`
@@ -293,7 +298,8 @@ draft profile 的写阶段一律拒绝，而 measured 必须给出的 `expected_
 | WS63 | COM3@921600，BurnTool `-com:3`、`signalbaud:1000000` | COM21@921600，BurnTool `-com:21`、`signalbaud:1000000` |
 | VenusA argv | `-s -b {baud} -p {port} -f {image} -l -m -d -a {addr}`；`.hex` 自动去掉 `-a` | 同 T2B |
 | WS63 清理 | `cleanup:hisi` 在 `burn:hisi` 前发送 `0x6013`/`0x6014`，再 `flash show` | 同 T2B |
-| WS63 判定 | 最后一条 `烧写结果` + 8/8 分区；乱码仅结构化成功 | 同 T2B |
+| WS63 判定 | 最后一条 `烧写结果` + 8/8 分区；ACP 乱码 `??bin??:` 需 exit=0/显式终止才可结构化成功 | 同 T2B |
+| WS63 给电 | 启动后 `0.8 s` 断电，断电 `2.0 s` 后上电（profile 可覆盖） | 同 T2B |
 | 烧后恢复 | 上下电 → 等待 5 秒 → `AT+FTM=0@921600` → 再上下电 | 同 T2B |
 | 启动校验 | `flashboot version` / `Boot reason` | 同 T2B |
 

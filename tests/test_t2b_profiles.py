@@ -64,6 +64,8 @@ class ProfileTests(unittest.TestCase):
                 self.assertTrue(hisi["burn"]["grade_last_result"])
                 self.assertTrue(hisi["burn"]["require_parts"])
                 self.assertTrue(hisi["burn"]["allow_structural_success"])
+                self.assertEqual(hisi["burn"]["kick_delay_s"], 0.8)
+                self.assertEqual(hisi["burn"]["cut_to_restore_s"], 2.0)
                 self.assertEqual(hisi["recover"]["command"], "AT+FTM=0")
 
 
@@ -98,6 +100,13 @@ class HisiGradingTests(unittest.TestCase):
         body += [f"烧写结果：{result}"]
         return "\n".join(body)
 
+    def garbled_log(self, result: str = "????:??", parts=None) -> str:
+        names = PARTS if parts is None else parts
+        body = ["??bin??:"]
+        body += [f"{index}.{name}" for index, name in enumerate(names)]
+        body += ["COM?:COM3", result]
+        return "\n".join(body)
+
     def test_last_result_wins_over_an_earlier_failure(self):
         text = "烧写结果：失败\n" + "烧写bin文件\n" + "\n".join(
             f"{index}. {name}" for index, name in enumerate(PARTS, 1)
@@ -123,6 +132,36 @@ class HisiGradingTests(unittest.TestCase):
         self.assertIsNone(graded["last_result"])
         failed = phases_module.hisi_burn_checks(self.burn(), garbled, 1, True)
         self.assertFalse(failed["ok"])
+
+    def test_garbled_header_with_all_parts_passes_on_exit_zero(self):
+        graded = phases_module.hisi_burn_checks(self.burn(), self.garbled_log(), 0, True)
+        self.assertTrue(graded["ok"])
+        self.assertTrue(graded["structural_success"])
+        self.assertEqual(graded["parts"], PARTS)
+        self.assertIsNone(graded["last_result"])
+
+    def test_garbled_header_with_exit_five_stays_failed(self):
+        graded = phases_module.hisi_burn_checks(
+            self.burn(), self.garbled_log("????:??,5"), 5, True
+        )
+        self.assertFalse(graded["ok"])
+        self.assertFalse(graded["structural_success"])
+        self.assertEqual(graded["parts"], PARTS)
+        self.assertFalse(graded["checks"]["success_tokens"])
+
+    def test_garbled_header_with_missing_partition_fails(self):
+        graded = phases_module.hisi_burn_checks(
+            self.burn(), self.garbled_log(parts=PARTS[:-1]), 0, True
+        )
+        self.assertFalse(graded["ok"])
+        self.assertEqual(len(graded["parts"]), len(PARTS) - 1)
+
+    def test_last_garbled_block_wins(self):
+        text = "\n".join([
+            "??bin??:", "0.old", "1.old2", "COM?:COM3", "????:??",
+            "??bin??:", "0.new", "1.new2", "COM?:COM3", "????:??",
+        ])
+        self.assertEqual(phases_module.optlog_parts(text), ["new", "new2"])
 
     def test_structural_fallback_is_profile_opt_in(self):
         burn = self.burn()
@@ -191,6 +230,21 @@ class CleanupTests(unittest.TestCase):
         self.assertIn(b"at+listen=listen flash clear 0x6014", raw)
         self.assertIn(b"at+listen=listen flash show", raw)
         self.assertEqual(len(CleanupTests.SerialModule.handle.writes), 3)
+
+
+class HisiTimingTests(unittest.TestCase):
+    def test_default_timing_matches_the_old_auto_burn_flow(self):
+        self.assertEqual(phases_module.hisi_power_timing({}), (0.8, 2.0))
+
+    def test_profile_timing_is_used(self):
+        self.assertEqual(
+            phases_module.hisi_power_timing({"kick_delay_s": 0.5, "cut_to_restore_s": 1.5}),
+            (0.5, 1.5),
+        )
+
+    def test_negative_timing_is_refused(self):
+        with self.assertRaises(phases_module.BenchError):
+            phases_module.hisi_power_timing({"kick_delay_s": -1})
 
 
 if __name__ == "__main__":
