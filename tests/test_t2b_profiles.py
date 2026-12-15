@@ -25,16 +25,17 @@ PARTS = [
 
 
 class ProfileTests(unittest.TestCase):
-    def test_t2b_plan_cleans_hisi_before_burn(self):
+    def test_t2b_plan_is_venusa_first_and_cleans_hisi_before_burn(self):
         profile = Profile(T2B)
         self.assertEqual(profile.family, "midea")
         self.assertEqual(profile.control["commands"]["power_cut"], "uut-switch1.off")
         self.assertEqual(profile.control["commands"]["power_restore"], "uut-switch1.on")
+        self.assertEqual([chip.id for chip in profile.chips], ["venusa", "hisi"])
         self.assertEqual(plan_steps(profile), [
             "preflight", "boot:venusa", "burn:venusa", "verify:venusa",
             "cleanup:hisi", "burn:hisi", "recover:hisi", "verify:hisi", "receipt",
         ])
-        hisi = profile.chips[1]
+        hisi = profile.chip("hisi")
         self.assertTrue(hisi.cleanup_required)
         self.assertEqual(hisi.cleanup["commands"], [
             "at+listen=listen flash clear 0x6013",
@@ -47,19 +48,66 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(hisi.recover["wait_before_command_s"], 5.0)
         self.assertEqual(hisi.recover["attempts"], 5)
 
+    def test_t2a_plan_is_hisi_first(self):
+        """T2A 的 2.9.18 实测顺序：WS63(HISI) 先烧，VenusA(CSK7) 后烧。"""
+        profile = Profile(T2A)
+        self.assertEqual([chip.id for chip in profile.chips], ["hisi", "venusa"])
+        self.assertEqual(plan_steps(profile), [
+            "preflight",
+            "cleanup:hisi", "burn:hisi", "recover:hisi", "verify:hisi",
+            "boot:venusa", "burn:venusa", "verify:venusa",
+            "receipt",
+        ])
+
+    def test_t2a_keeps_cleanup_probe_and_recover(self):
+        """顺序调整不得丢掉 verify.probe、cleanup:hisi 或 recover:hisi。"""
+        profile = Profile(T2A)
+        hisi = profile.chip("hisi")
+        venusa = profile.chip("venusa")
+        self.assertTrue(hisi.cleanup_required)
+        self.assertEqual(hisi.cleanup["commands"], [
+            "at+listen=listen flash clear 0x6013",
+            "at+listen=listen flash clear 0x6014",
+        ])
+        self.assertTrue(hisi.recover_required)
+        self.assertTrue(hisi.recover_before_verify)
+        self.assertEqual(hisi.recover["command"], "AT+FTM=0")
+        self.assertEqual(hisi.verify["mode"], "boot")
+        self.assertEqual(venusa.verify["probe"]["command"], "version")
+        self.assertTrue(venusa.boot_required)
+
+    def test_chip_order_is_profile_data_not_state_machine_logic(self):
+        """同一份 chip 数据换顺序，plan 必须跟着换：状态机里没有项目分支。"""
+        raw = json.loads(T2A.read_text(encoding="utf-8"))
+        self.assertEqual([chip["id"] for chip in raw["chips"]], ["hisi", "venusa"])
+        raw["chips"] = list(reversed(raw["chips"]))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "reversed.json"
+            path.write_text(json.dumps(raw), encoding="utf-8")
+            reversed_plan = plan_steps(Profile(path))
+        self.assertEqual(reversed_plan, [
+            "preflight",
+            "boot:venusa", "burn:venusa", "verify:venusa",
+            "cleanup:hisi", "burn:hisi", "recover:hisi", "verify:hisi",
+            "receipt",
+        ])
+        source = (ROOT / "scripts" / "core" / "state.py").read_text(encoding="utf-8")
+        self.assertNotIn("t2a", source.lower())
+        self.assertNotIn("t2b", source.lower())
+
     def test_t2a_ports_are_isolated(self):
         profile = Profile(T2A)
         self.assertEqual(profile.control["port"], "COM23")
-        self.assertEqual(profile.chips[0].transport["log_port"], "COM22")
-        self.assertEqual(profile.chips[1].transport["log_port"], "COM21")
-        self.assertEqual(profile.chips[1].transport["burn_port"], "COM21")
-        self.assertEqual(profile.chips[1].burn["image"], "t2a-ws63-fwpkg")
+        self.assertEqual(profile.chip("venusa").transport["log_port"], "COM22")
+        self.assertEqual(profile.chip("hisi").transport["log_port"], "COM21")
+        self.assertEqual(profile.chip("hisi").transport["burn_port"], "COM21")
+        self.assertEqual(profile.chip("hisi").burn["image"], "t2a-ws63-fwpkg")
 
     def test_both_profiles_keep_the_same_burn_contract(self):
         for path in (T2B, T2A):
             with self.subTest(profile=path.name):
                 raw = json.loads(path.read_text(encoding="utf-8"))
-                hisi = raw["chips"][1]
+                hisi = next(chip for chip in raw["chips"] if chip["id"] == "hisi")
                 self.assertEqual(hisi["burn"]["onlyburn_parts"], PARTS)
                 self.assertTrue(hisi["burn"]["grade_last_result"])
                 self.assertTrue(hisi["burn"]["require_parts"])
@@ -72,7 +120,7 @@ class ProfileTests(unittest.TestCase):
 class ArgvTests(unittest.TestCase):
     def test_img_keeps_address_and_hex_drops_it(self):
         profile = Profile(T2B)
-        chip = profile.chips[0]
+        chip = profile.chip("venusa")
         with tempfile.TemporaryDirectory() as tmp:
             img = Path(tmp) / "fw.img"
             img.write_bytes(b"img")
@@ -218,7 +266,7 @@ class CleanupTests(unittest.TestCase):
 
     def test_cleanup_writes_pre_burn_commands_and_raw_log(self):
         profile = Profile(T2B)
-        chip = profile.chips[1]
+        chip = profile.chip("hisi")
         chip.cleanup = dict(chip.cleanup, read_s=0.0, command_gap_s=0.0, pre_wait_s=0.0)
         with tempfile.TemporaryDirectory() as tmp:
             with mock.patch.object(phases_module, "serial_module", lambda: CleanupTests.SerialModule):

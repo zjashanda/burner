@@ -46,13 +46,13 @@ class ProbeProfileTests(unittest.TestCase):
         for path in (T2B, T2A):
             with self.subTest(profile=path.name):
                 profile = Profile(path)
-                probe = profile.chips[0].verify["probe"]
+                probe = profile.chip("venusa").verify["probe"]
                 self.assertEqual(probe["command"], "version")
                 self.assertEqual(probe["line_ending"], "crlf")
                 self.assertEqual(probe["delay_s"], 8.0)
                 self.assertEqual(probe["attempts"], 2)
                 self.assertEqual(probe["retry_delay_s"], 2.0)
-                self.assertNotIn("probe", profile.chips[1].verify)
+                self.assertNotIn("probe", profile.chip("hisi").verify)
 
     def test_invalid_probe_is_rejected(self):
         raw = json.loads(T2B.read_text(encoding="utf-8"))

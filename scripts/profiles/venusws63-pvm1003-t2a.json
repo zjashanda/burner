@@ -13,7 +13,11 @@
   "verified": {
     "on": "2026-12-14",
     "by": "PRD-0020 / LING-167 / NOAH-575",
-    "evidence": "port/command/power semantics compiled from the measured T2A burn flow and the 2.9.12 OTA run; first 2.9.14 system burn is the execution gate"
+    "evidence": "port/command/power semantics compiled from the measured T2A burn flow and the 2.9.12 OTA run; first 2.9.14 system burn is the execution gate",
+    "chip_order": "hisi-first",
+    "chip_order_measured_on": "2026-12-15",
+    "chip_order_source": "2.9.18 T2A measured burn: the accepted T2A run and the task-local measured profile t2a-hisi-first-2917.json (NOAH-625 work/profiles) both burn HISI (WS63) before VenusA (CSK7)",
+    "chip_order_note": "chips[] order drives plan_steps(), so this file expands to preflight -> cleanup:hisi -> burn:hisi -> recover:hisi -> verify:hisi -> boot:venusa -> burn:venusa -> verify:venusa -> receipt. T2B stays venusa-first (venusws63-pvm1003-t2b.json) and the two orders are not interchangeable."
   },
   "port_map_reference": {
     "note": "T2A: control COM23, VenusA COM22, WS63 COM21. These COM numbers belong to pvm1003/T2A only; never reuse them for T2B or another node.",
@@ -58,65 +62,6 @@
     "timing_note": "Two-second gaps mirror the measured auto_burn.py --csk-prep-delay-ms/--power-cycle-delay-ms 2000 sequence."
   },
   "chips": [
-    {
-      "id": "venusa",
-      "chip": "CSK7 / VenusA",
-      "boot": {
-        "required": true,
-        "method": "control-strap"
-      },
-      "transport": {
-        "log_port": "COM22",
-        "log_baud": 921600,
-        "burn_port": "COM22",
-        "burn_baud": 3000000
-      },
-      "burn": {
-        "driver": "venusa-uart",
-        "tool": "t2a-venusa-uart-burn-tool",
-        "image": "t2a-venusa-fw-img",
-        "image_addr": "0x0",
-        "argv_template": [
-          "-s",
-          "-b",
-          "{baud}",
-          "-p",
-          "{port}",
-          "-f",
-          "{image}",
-          "-l",
-          "-m",
-          "-d",
-          "-a",
-          "{addr}"
-        ],
-        "success_markers": [
-          "MD5 CHECK SUCCESS",
-          "FLASH DOWNLOAD SUCCESS"
-        ],
-        "timeout_s": 600,
-        "image_addr_note": "fw.img is the full image. The .hex path automatically drops -a; the measured T2A wrapper used -a 0 for .img."
-      },
-      "verify": {
-        "mode": "version",
-        "version_key": "venusa_app",
-        "require_keys": [
-          "venusa_app"
-        ],
-        "expect": "35.03.01.01.45.26.10.04.00.08",
-        "window_s": 45,
-        "probe": {
-          "command": "version",
-          "line_ending": "crlf",
-          "delay_s": 8.0,
-          "attempts": 2,
-          "retry_delay_s": 2.0
-        }
-      },
-      "recover": {
-        "required": false
-      }
-    },
     {
       "id": "hisi",
       "chip": "HI3863 / WS63",
@@ -200,6 +145,65 @@
         "retry_delay_s": 1.5,
         "post": "power-cycle",
         "note": "Measured old flow: BurnTool exit -> power cycle -> wait 5 s -> AT+FTM=0 at 921600 -> power cycle again."
+      }
+    },
+    {
+      "id": "venusa",
+      "chip": "CSK7 / VenusA",
+      "boot": {
+        "required": true,
+        "method": "control-strap"
+      },
+      "transport": {
+        "log_port": "COM22",
+        "log_baud": 921600,
+        "burn_port": "COM22",
+        "burn_baud": 3000000
+      },
+      "burn": {
+        "driver": "venusa-uart",
+        "tool": "t2a-venusa-uart-burn-tool",
+        "image": "t2a-venusa-fw-img",
+        "image_addr": "0x0",
+        "argv_template": [
+          "-s",
+          "-b",
+          "{baud}",
+          "-p",
+          "{port}",
+          "-f",
+          "{image}",
+          "-l",
+          "-m",
+          "-d",
+          "-a",
+          "{addr}"
+        ],
+        "success_markers": [
+          "MD5 CHECK SUCCESS",
+          "FLASH DOWNLOAD SUCCESS"
+        ],
+        "timeout_s": 600,
+        "image_addr_note": "fw.img is the full image. The .hex path automatically drops -a; the measured T2A wrapper used -a 0 for .img."
+      },
+      "verify": {
+        "mode": "version",
+        "version_key": "venusa_app",
+        "require_keys": [
+          "venusa_app"
+        ],
+        "expect": "35.03.01.01.45.26.10.04.00.08",
+        "window_s": 45,
+        "probe": {
+          "command": "version",
+          "line_ending": "crlf",
+          "delay_s": 8.0,
+          "attempts": 2,
+          "retry_delay_s": 2.0
+        }
+      },
+      "recover": {
+        "required": false
       }
     }
   ],
