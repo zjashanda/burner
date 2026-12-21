@@ -1,10 +1,11 @@
 """Phase implementations: preflight, boot, burn, verify, recover, receipt.
 
-The drivers are generic in shape and profile-driven in detail; only the two
-verified tool families are implemented:
+The drivers are generic in shape and profile-driven in detail; the verified
+tool families are:
 
   ``venusa-uart``    Uart_Burn_Tool ... -b <baud> -p <port> -f <image> -a <addr>
   ``hisi-burntool``  BurnTool.exe -com:<n> -bin:<file> -signalbaud:<baud> -chiptype:<id>
+  ``external-tool``  profile-supplied argv template; cskburn is one instance
 
 ``csk6-batch`` is declared in the profile schema but refused as a write
 driver until a Media bench has been measured on this node.
@@ -13,11 +14,18 @@ driver until a Media bench has been measured on this node.
 family and grades the run mechanically: exit 0, the profile's success
 markers, the measured WRITE SIZE and the device MD5 must all agree
 (kb-knowledge-368ec0d51d2c). A partial match is FAIL, never PASS.
+
+``external-tool`` runs any tool shipped as a task asset (for example the
+CSK6012/arcs Linux x86_64 ``cskburn`` ELF). The profile supplies the argv
+template, the success markers and the optional expected md5/byte count; the
+``runtime`` block gates the node os/arch and can require an ELF header.
+``arcs-cskburn`` remains as an alias so older profiles keep working.
 """
 from __future__ import annotations
 
 import json
 import os
+import platform
 import re
 import signal
 import subprocess
@@ -185,6 +193,71 @@ def csk6_argv(tool: Path, chip, image: Path) -> list[str]:
     return _uart_argv(tool, chip, image, chip.burn.get("argv_template") or CSK6_ARGV_DEFAULT)
 
 
+# ---------------------------------------------------------------- cskburn helpers
+
+CSKBURN_ARGV_DEFAULT = ["-C", "arcs", "-s", "{port}", "-b", "{baud}",
+                        "--verify-all", "{addr}", "{image}", "--unlock"]
+CSKBURN_PERCENT = re.compile(r"(\d+(?:\.\d+)?)\s*%")
+CSKBURN_MD5 = re.compile(r"md5\s*\(([^)]*)\)\s*:\s*([0-9a-fA-F]{32})", re.I)
+CSKBURN_RANGE = re.compile(r"md5\s*\(\s*(0x[0-9a-fA-F]+)\s*-\s*(0x[0-9a-fA-F]+)\s*\)", re.I)
+
+
+def parse_cskburn_percent(text: str) -> float | None:
+    matches = CSKBURN_PERCENT.findall(text or "")
+    return float(matches[-1]) if matches else None
+
+
+def parse_cskburn_md5(text: str) -> str | None:
+    matches = CSKBURN_MD5.findall(text or "")
+    return matches[-1][1].lower() if matches else None
+
+
+def parse_cskburn_range_bytes(text: str) -> int | None:
+    matches = CSKBURN_RANGE.findall(text or "")
+    if not matches:
+        return None
+    start, end = matches[-1]
+    return int(end, 16) - int(start, 16)
+
+
+def cskburn_burn_checks(burn: dict, output: str, rc: int, *,
+                        require_progress: bool = True,
+                        require_finished: bool = True) -> dict[str, Any]:
+    """Grade one external tool run from its own stdout/stderr. Pure function.
+
+    The profile decides which evidence is required. The defaults match cskburn
+    (progress line plus ``Finished``); a different tool turns those off.
+    """
+    text = output or ""
+    markers = {marker: marker in text for marker in burn.get("success_markers") or []}
+    percent = parse_cskburn_percent(text)
+    device_md5 = parse_cskburn_md5(text)
+    range_bytes = parse_cskburn_range_bytes(text)
+    expected_md5 = str(burn.get("expected_md5") or "").lower()
+    if expected_md5.startswith("0x"):
+        expected_md5 = expected_md5[2:]
+    expected_bytes = burn.get("expected_write_bytes")
+    checks: dict[str, Any] = {"exit_zero": rc == 0}
+    if require_finished:
+        checks["finished"] = "Finished" in text
+    if require_progress:
+        checks["progress_complete"] = percent is not None and percent >= 100.0
+    checks["markers"] = bool(markers) and all(markers.values())
+    if expected_md5:
+        checks["device_md5"] = device_md5 is not None
+        checks["expected_md5"] = device_md5 == expected_md5
+    if expected_bytes is not None:
+        checks["write_bytes"] = range_bytes == expected_bytes
+    return {"markers": markers, "progress_percent": percent, "device_md5": device_md5,
+            "range_bytes": range_bytes, "expected_md5": expected_md5 or None,
+            "expected_write_bytes": expected_bytes, "checks": checks,
+            "ok": all(value for value in checks.values() if value is not None)}
+
+
+def cskburn_argv(tool: Path, chip, image: Path) -> list[str]:
+    return _uart_argv(tool, chip, image, chip.burn.get("argv_template") or CSKBURN_ARGV_DEFAULT)
+
+
 # ---------------------------------------------------------------- preflight
 
 
@@ -304,6 +377,99 @@ def _burn_venusa(ctx: dict, chip) -> dict:
         "verdict": "PASS" if ok else "FAIL",
         "reason": "" if ok else "tool exit/output markers did not confirm a successful flash",
     }
+
+
+def _normalized_arch() -> str:
+    machine = platform.machine().lower()
+    return {"amd64": "x86_64", "x64": "x86_64", "arm64": "aarch64"}.get(machine, machine)
+
+
+def _burn_external(ctx: dict, chip) -> dict:
+    """Run a profile-supplied external burn tool and grade its evidence.
+
+    There is no per-tool code: the profile carries the argv template, the
+    success markers and the optional expected md5/bytes, and its ``runtime``
+    block decides which node may execute the tool.
+    """
+    profile = ctx["profile"]
+    runtime = dict(profile.raw.get("runtime") or {})
+    current_os = "windows" if os.name == "nt" else platform.system().lower()
+    current_arch = _normalized_arch()
+    want_os = str(runtime.get("os") or "").strip().lower()
+    want_arch = str(runtime.get("arch") or "").strip().lower()
+    if want_os and want_os != current_os:
+        raise BenchError(
+            f"{profile.name}: external tool requires os={want_os}, node is {current_os}; "
+            "do not substitute a different build of the same tool"
+        )
+    if want_arch and want_arch != current_arch:
+        raise BenchError(
+            f"{profile.name}: external tool requires arch={want_arch}, node is {current_arch}"
+        )
+    burn = chip.burn
+    tool = ctx["assets"].resolve(chip.tool_asset, ctx.get("material_dir"), ctx.get("cache_dir"))
+    image = ctx["assets"].resolve(chip.image_asset, ctx.get("material_dir"), ctx.get("cache_dir"))
+    check_run_pins(profile, ctx.get("commissioning"), chip, tool, image)
+    if runtime.get("require_elf"):
+        try:
+            magic = Path(tool).read_bytes()[:4]
+        except OSError as exc:
+            raise BenchError(f"cannot read tool asset {tool}: {exc}") from exc
+        if magic != b"\x7fELF":
+            raise BenchError(f"{chip.tool_asset} asset is not a Linux ELF: {tool} (magic={magic!r})")
+    if runtime.get("ensure_executable", os.name != "nt") and not os.access(tool, os.X_OK):
+        try:
+            os.chmod(tool, 0o755)
+        except OSError as exc:
+            raise BenchError(f"cannot make tool executable: {tool}: {exc}") from exc
+
+    argv = _uart_argv(tool, chip, image, chip.burn.get("argv_template") or [])
+    logger = None
+    if burn.get("capture_serial") and chip.log_port:
+        logger = PortLogger(
+            chip.log_port, int(chip.log_baud),
+            Path(ctx["run_dir"]) / "serial_logs" / f"burn-{chip.id}.log",
+        )
+        logger.start()
+
+    try:
+        result = run_tool(argv, Path(tool).parent, float(burn.get("timeout_s", 600)))
+    finally:
+        if logger is not None:
+            logger.stop_event.set()
+            time.sleep(0.8)
+
+    log_path = Path(ctx["run_dir"]) / "tool_logs" / f"tool_{chip.id}.log"
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    write_text_nl(log_path, result["output"])
+    report = cskburn_burn_checks(
+        burn, result["output"], result["rc"],
+        require_progress=bool(burn.get("require_progress", False)),
+        require_finished=bool(burn.get("require_finished", False)),
+    )
+    failed = sorted(name for name, value in report["checks"].items() if value is not True)
+    receipt = {
+        "chip": chip.id, "driver": chip.driver, "tool": str(tool), "tool_sha256": sha256_file(tool),
+        "image": str(image), "image_sha256": sha256_file(image), "image_addr": burn.get("image_addr"),
+        "platform": f"{want_os or current_os}-{want_arch or current_arch}",
+        "burn_port": chip.transport["burn_port"], "burn_baud": chip.transport["burn_baud"],
+        "cmd": result["cmd"], "tool_result": {key: result[key] for key in ("cmd", "rc", "elapsed_s")},
+        "tool_log": str(log_path), "markers": report["markers"],
+        "progress_percent": report["progress_percent"], "device_md5": report["device_md5"],
+        "range_bytes": report["range_bytes"], "expected_md5": report["expected_md5"],
+        "expected_write_bytes": report["expected_write_bytes"],
+        "checks": report["checks"],
+        "verdict": "PASS" if report["ok"] else "FAIL",
+        "reason": "" if report["ok"] else f"{chip.tool_asset} evidence did not match: {failed}",
+    }
+    if logger is not None:
+        receipt["serial"] = logger.snapshot()
+    return receipt
+
+
+def _burn_arcs(ctx: dict, chip) -> dict:
+    """Deprecated alias: the arcs bench runs through the external-tool driver."""
+    return _burn_external(ctx, chip)
 
 
 OPT_RESULT = re.compile(r"烧写结果\s*[：:]\s*(成功|失败)")
@@ -759,6 +925,8 @@ def phase_burn(ctx: dict, chip) -> dict:
         return _burn_hisi(ctx, chip)
     if chip.driver == "csk6-uart":
         return _burn_csk6(ctx, chip)
+    if chip.driver in {"arcs-cskburn", "external-tool"}:
+        return _burn_external(ctx, chip)
     raise BenchError(f"burn driver {chip.driver!r} is declared but not implemented on this node")
 
 
@@ -777,11 +945,19 @@ def _capture_window(ctx: dict, step: str, window_s: float,
         logger.start()
         loggers.append((chip.id, logger))
     time.sleep(2.0)
-    handle = open_control(profile)
-    try:
-        power = power_cycle(handle, profile, step, ctx["audit"])
-    finally:
-        handle.close()
+    control = getattr(profile, "control", {}) or {}
+    if str(control.get("kind")) == "manual":
+        power = {
+            "verdict": "PASS",
+            "mode": "manual",
+            "reason": "manual control: no external power action; the burn tool resets the target",
+        }
+    else:
+        handle = open_control(profile)
+        try:
+            power = power_cycle(handle, profile, step, ctx["audit"])
+        finally:
+            handle.close()
     started = time.monotonic()
     probe_receipt = None
     if probe:

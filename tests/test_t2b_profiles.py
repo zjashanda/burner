@@ -85,7 +85,7 @@ class ArgvTests(unittest.TestCase):
         self.assertNotIn("-a", argv_hex)
         self.assertEqual(argv_img[:2], ["Uart_Burn_Tool.exe", "-s"])
         self.assertIn("3000000", argv_img)
-        self.assertIn("COM5", argv_img)
+        self.assertIn("COM10", argv_img)
 
 
 class HisiGradingTests(unittest.TestCase):

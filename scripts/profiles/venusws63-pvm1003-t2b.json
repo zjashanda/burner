@@ -16,7 +16,7 @@
     "evidence": "port/command/power semantics compiled from the measured T2B burn flow and the 2.9.12 OTA run; first 2.9.14 system burn is the execution gate"
   },
   "port_map_reference": {
-    "note": "T2B: control COM8, VenusA COM5, WS63 COM3. These COM numbers belong to pvm1003/T2B only; never reuse them for T2A or another node.",
+    "note": "T2B: control COM13, VenusA COM10, WS63 COM9 (2026-12-14 USB replug baseline; the old COM8/5/3 is stale). These COM numbers belong to pvm1003/T2B only; never reuse them for T2A or another node. Re-enumerate before every run and override with --device-snapshot or --port when they differ.",
     "source": [
       "LING-167",
       "NOAH-575",
@@ -26,7 +26,7 @@
   },
   "control": {
     "kind": "serial-relay",
-    "port": "COM8",
+    "port": "COM13",
     "baud": 115200,
     "line_ending": "crlf",
     "allow_tcl_commands": true,
@@ -66,9 +66,9 @@
         "method": "control-strap"
       },
       "transport": {
-        "log_port": "COM5",
+        "log_port": "COM10",
         "log_baud": 921600,
-        "burn_port": "COM5",
+        "burn_port": "COM10",
         "burn_baud": 3000000
       },
       "burn": {
@@ -124,9 +124,9 @@
         "required": false
       },
       "transport": {
-        "log_port": "COM3",
+        "log_port": "COM9",
         "log_baud": 921600,
-        "burn_port": "COM3",
+        "burn_port": "COM9",
         "burn_baud": 1000000
       },
       "cleanup": {

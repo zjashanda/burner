@@ -69,7 +69,9 @@ def plan_text(profile: Profile, assets: Assets, material_dir: Path | None, cache
         f"profile: {info['name']} ({info['status']}, family={info['family']}) at {info['profile']}",
         f"board: {info['board']}",
         f"time contract: {info['time_contract']['format']} ({info['time_contract']['zone']}, no offset)",
-        f"control: {info['control']['kind']} {info['control']['port']}@{info['control']['baud']}",
+        ("control: manual (no external power control; the burn tool resets the target)"
+         if info['control']['kind'] == "manual" else
+         f"control: {info['control']['kind']} {info['control']['port']}@{info['control']['baud']}"),
     ]
     timing = info["control"].get("timing") or {}
     if timing.get("power_sequence"):
@@ -111,7 +113,10 @@ def plan_text(profile: Profile, assets: Assets, material_dir: Path | None, cache
                 if chip.package_asset:
                     detail += f"  (package {chip.package_asset})"
             elif step.startswith("verify:"):
-                detail = f"{chip.verify.get('version_key')}={chip.verify.get('expect')}"
+                if str(chip.verify.get("mode") or "version") == "boot":
+                    detail = "boot lines=" + " | ".join(chip.verify.get("require_lines") or [])
+                else:
+                    detail = f"{chip.verify.get('version_key')}={chip.verify.get('expect')}"
             elif step.startswith("boot:"):
                 detail = " / ".join(f"{key}={value}" for key, value in profile.commands.items()
                                     if key.startswith("strap") or key.startswith("power"))

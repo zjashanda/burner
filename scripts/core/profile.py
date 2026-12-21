@@ -15,8 +15,10 @@ Family isolation (TCL vs Media/美的):
   * a draft profile may omit measured values, but it cannot be written to:
     the driver refuses write steps until ``status`` flips to ``measured``.
 
-Drivers: ``venusa-uart`` (CSK7), ``hisi-burntool`` (HI3863/WS63) and
-``csk6-uart`` (CSK6 CH344 bench, Uart_Burn_Tool) are implemented.
+Drivers: ``venusa-uart`` (CSK7), ``hisi-burntool`` (HI3863/WS63),
+``csk6-uart`` (CSK6 CH344 bench, Uart_Burn_Tool) and ``external-tool``
+(any tool shipped as a task asset, for example the CSK6012/arcs cskburn ELF)
+are implemented. New tools are onboarded by profile only.
 ``csk6-batch`` stays declared but unimplemented: the Media ``auto_burn.py``
 bench has never been measured on this node.
 """
@@ -36,14 +38,23 @@ STATUSES = {"measured", "draft"}
 CONTROL_KINDS = {"serial-relay", "external-script", "manual"}
 BOOT_METHODS = {"control-strap"}
 POWER_SEQUENCES = {"power_then_connect", "connect_then_power"}
-DRIVERS = {"venusa-uart", "hisi-burntool", "csk6-uart", "csk6-batch"}
-IMPLEMENTED_DRIVERS = {"venusa-uart", "hisi-burntool", "csk6-uart"}
+DRIVERS = {"venusa-uart", "hisi-burntool", "csk6-uart", "csk6-batch",
+           "arcs-cskburn", "external-tool"}
+IMPLEMENTED_DRIVERS = {"venusa-uart", "hisi-burntool", "csk6-uart",
+                       "arcs-cskburn", "external-tool"}
 MD5 = re.compile(r"^0x[0-9a-fA-F]{32}$")
+MD5_PLAIN = re.compile(r"^[0-9a-fA-F]{32}$")
 RECOVER_DRIVERS = {"ftm-clear", "power-cycle", "none"}
 CONTROL_KEYS = {"power_cut", "power_restore", "strap_on", "strap_off"}
 CHIP_ID = re.compile(r"^[a-z][a-z0-9_-]{1,23}$")
 ADDR = re.compile(r"^0x[0-9a-fA-F]+$")
 COM = re.compile(r"^COM\d+$")
+SERIAL_PORT = re.compile(r"^(?:COM\d+|/dev/tty[A-Za-z0-9_.-]+)$", re.I)
+
+
+def is_serial_port(value: Any) -> bool:
+    """Accept a Windows COM port or a Linux tty device as a serial port."""
+    return isinstance(value, str) and bool(SERIAL_PORT.match(value.strip()))
 
 
 class ProfileError(RuntimeError):
@@ -213,8 +224,10 @@ class Chip:
 
     def _validate_measured(self, where: str, control: dict) -> None:
         log_port = self.transport.get("log_port")
-        if not isinstance(log_port, str) or not COM.match(log_port):
-            raise ProfileError(f"{where}.transport.log_port must be COMx for a measured profile")
+        if not is_serial_port(log_port):
+            raise ProfileError(
+                f"{where}.transport.log_port must be COMx or /dev/tty* for a measured profile"
+            )
         if not _is_int(self.transport.get("log_baud")) or self.transport["log_baud"] <= 0:
             raise ProfileError(f"{where}.transport.log_baud must be a positive int")
         if not str(self.transport.get("burn_port") or "").strip():
@@ -239,6 +252,8 @@ class Chip:
                 raise ProfileError(f"{where}.burn.success_tokens must list the optLog success words")
         elif self.driver == "csk6-uart":
             self._validate_csk6(where, control)
+        elif self.driver in {"arcs-cskburn", "external-tool"}:
+            self._validate_external_tool(where)
         elif self.driver == "csk6-batch":
             raise ProfileError(
                 f"{where}.burn.driver csk6-batch is declared but not implemented/verified on this node; "
@@ -315,6 +330,28 @@ class Chip:
         if self.burn.get("pre_power_cycle") and str(control.get("kind")) != "serial-relay":
             raise ProfileError(
                 f"{where}.burn.pre_power_cycle needs control.kind=serial-relay to restart the board")
+
+    def _validate_external_tool(self, where: str) -> None:
+        """Any task-supplied burn tool: argv and evidence come from the profile."""
+        if not self.burn.get("argv_template"):
+            raise ProfileError(
+                f"{where}.burn.argv_template must list the tool arguments for external-tool")
+        if not ADDR.match(str(self.burn.get("image_addr") or "")):
+            raise ProfileError(f"{where}.burn.image_addr must be 0x... for external-tool")
+        if not self.burn.get("success_markers"):
+            raise ProfileError(
+                f"{where}.burn.success_markers must list the tool success lines")
+        expected_md5 = str(self.burn.get("expected_md5") or "")
+        if expected_md5 and not (MD5.match(expected_md5) or MD5_PLAIN.match(expected_md5)):
+            raise ProfileError(
+                f"{where}.burn.expected_md5 must be 32 hex chars (optionally 0x-prefixed) "
+                "for external-tool"
+            )
+        expected_bytes = self.burn.get("expected_write_bytes")
+        if expected_bytes is not None and (not _is_int(expected_bytes) or expected_bytes <= 0):
+            raise ProfileError(
+                f"{where}.burn.expected_write_bytes must be a positive int for external-tool"
+            )
 
     @property
     def log_port(self) -> str | None:
@@ -424,6 +461,22 @@ class Profile:
         if not isinstance(chips_raw, list) or not chips_raw:
             raise ProfileError("chips must be a non-empty list")
         chips = [Chip(item, raw["status"], control) for item in chips_raw]
+        external = [chip for chip in chips if chip.driver in {"arcs-cskburn", "external-tool"}]
+        if external:
+            runtime = raw.get("runtime")
+            if not isinstance(runtime, dict):
+                raise ProfileError(
+                    "external-tool requires a runtime block declaring runtime.os and runtime.arch"
+                )
+            os_name = str(runtime.get("os") or "").strip().lower()
+            arch = str(runtime.get("arch") or "").strip().lower()
+            if not os_name or not arch:
+                raise ProfileError("external-tool requires runtime.os and runtime.arch")
+            if any(chip.driver == "arcs-cskburn" for chip in chips) and (
+                    os_name != "linux" or arch not in {"x86_64", "amd64"}):
+                raise ProfileError(
+                    "arcs-cskburn is Linux x86_64 only; cskburn.exe is not a substitute"
+                )
         ids = [chip.id for chip in chips]
         if len(ids) != len(set(ids)):
             raise ProfileError(f"chip ids must be unique, got {ids}")
@@ -488,7 +541,7 @@ class Profile:
     def expected_ports(self) -> list[str]:
         ports: list[str] = []
         control_port = self.control.get("port")
-        if isinstance(control_port, str) and COM.match(control_port):
+        if is_serial_port(control_port):
             ports.append(control_port)
         for chip in self.chips:
             if chip.log_port:

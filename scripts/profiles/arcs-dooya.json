@@ -1,0 +1,110 @@
+{
+  "schema": "burner-profile/v1",
+  "name": "arcs-dooya",
+  "node": "aitestu",
+  "board_family": "generic",
+  "board": "Dooya curtain CSK6012 (arcs) with USB audio enumeration CSK6012_Combo",
+  "status": "measured",
+  "time_contract": "beijing-no-offset",
+  "runtime": {
+    "os": "linux",
+    "arch": "x86_64",
+    "require_elf": true,
+    "ensure_executable": true,
+    "tool_family": "cskburn-elf",
+    "requirements": [
+      "Linux x86_64 node",
+      "cskburn 2.0.9 ELF executable",
+      "read/write access to the burn tty (for example /dev/ttyACM5)",
+      "read access to the console tty (for example /dev/ttyACM0)"
+    ],
+    "windows_forbidden_reason": "cskburn 2.0.9 is an ELF x86-64 binary. cskburn.exe is a different Windows build; do not substitute it or claim the Windows path is the same asset."
+  },
+  "preflight_window_s": 6,
+  "verified": {
+    "on": "2026-12-21",
+    "by": "NOAH-697",
+    "evidence": "/home/aitestu/workspace/tasks/NOAH-697/result/202612211009/burn_logs/cskburn.log",
+    "note": "Raw cskburn v2.0.9 run reached 100.00%, printed md5 6b35a69f28a3a7623a025dd18f7641f8 and Finished. The burner driver wrapper itself still needs a first regression run on the same bench."
+  },
+  "control": {
+    "kind": "manual",
+    "port": null,
+    "baud": null,
+    "line_ending": "crlf",
+    "commands": {},
+    "forbidden_commands": [
+      "uut-reset",
+      "uut-csk-reset",
+      "uut-burn"
+    ],
+    "timing": null,
+    "note": "cskburn resets the target itself. This bench has no external relay; do not invent COM control or reuse another bench's power sequence."
+  },
+  "chips": [
+    {
+      "id": "arcs",
+      "chip": "CSK6012 / arcs",
+      "boot": {
+        "required": false,
+        "method": null,
+        "note": "cskburn enters update mode through its serial reset sequence; no external boot strap is required."
+      },
+      "transport": {
+        "log_port": "/dev/ttyACM0",
+        "log_baud": 921600,
+        "burn_port": "/dev/ttyACM5",
+        "burn_baud": 1500000
+      },
+      "burn": {
+        "driver": "external-tool",
+        "tool": "arcs-cskburn",
+        "image": "arcs-dooya-fw-all-20261214-v1.0.1",
+        "image_addr": "0x0",
+        "argv_template": [
+          "-C",
+          "arcs",
+          "-s",
+          "{port}",
+          "-b",
+          "{baud}",
+          "--verify-all",
+          "{addr}",
+          "{image}",
+          "--unlock"
+        ],
+        "success_markers": [
+          "Finished"
+        ],
+        "expected_md5": "6b35a69f28a3a7623a025dd18f7641f8",
+        "expected_write_bytes": 4539840,
+        "require_progress": true,
+        "require_finished": true,
+        "capture_serial": true,
+        "timeout_s": 600,
+        "note": "NOAH-697 recorded -u 1500000, but cskburn --help defines -u as the USB selector and -b as the serial baud. This profile uses -b; re-check --help before changing the tool version."
+      },
+      "verify": {
+        "mode": "boot",
+        "require_lines": [
+          "AP main loop cnt"
+        ],
+        "window_s": 45,
+        "note": "NOAH-697 captured the console on /dev/ttyACM0 at 921600 and saw I/main ... AP main loop cnt. No stable version line was captured; do not invent one."
+      },
+      "recover": {
+        "required": false,
+        "driver": "none"
+      }
+    }
+  ],
+  "acceptance": {
+    "items": [
+      "cskburn runs only on Linux x86_64; a Windows node must be refused before any device action",
+      "asset tool sha256 must equal 2a875d41... and firmware sha256 must equal 35d119e0...",
+      "cskburn exits 0, prints Finished, reaches 100.00%, and the device md5 equals 6b35a69f...",
+      "the post-reset console log on the declared log port contains AP main loop cnt",
+      "port values are re-enumerated on the target node; /dev/ttyACM5 and /dev/ttyACM0 are NOAH-697 reference values, not cross-node constants"
+    ]
+  }
+}

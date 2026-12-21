@@ -1,12 +1,28 @@
 ---
 name: burner
-description: VenusA/CSK 与 HISI/HI3863 双芯片统一烧录 Skill。按 profile 执行 preflight → boot → burn → verify → recover → receipt，统一资产 manifest（OSS 路径 + SHA-256）、北京时间无时区时间契约、dry-run / confirm-write / 硬件互斥锁；TCL、Media（美的）与 CSK6 CH344 dev01 台架严格隔离。用于台架固件烧录、已知基线回归和换版本验证。
+description: VenusA/CSK、HISI/HI3863 与 CSK6012/arcs Linux cskburn 统一烧录 Skill。按 profile 执行 preflight → boot → burn → verify → recover → receipt，统一资产 manifest（OSS 路径 + SHA-256）、北京时间无时区时间契约、dry-run / confirm-write / 硬件互斥锁；TCL、Media（美的）与 CSK6 CH344 dev01 台架严格隔离。用于台架固件烧录、已知基线回归和换版本验证。
 ---
 
 # burner
 
 一套 Skill 覆盖两种芯片的烧录：**VenusA/CSK（fw.img 全镜像）** 与 **HISI/HI3863（WS63 BurnTool）**。
 不再按项目复制烧录 Skill——项目差异只写在 profile，工具与固件只登记在统一资产 manifest。
+
+## 平台限制（硬规则）
+
+- `external-tool` 的平台限制由 profile 的 `runtime` 声明（`os` / `arch` / `require_elf` / `ensure_executable`），driver 在执行前比对当前节点，不匹配直接拒绝。
+- arcs 的 profile 声明 `runtime.os=linux`、`arch=x86_64`、`require_elf=true`；`cskburn` 2.0.9 是 ELF，Windows `cskburn.exe` 是另一个构建，禁止替代。
+- 其他工具族的平台限制仍由各自 profile 声明，不能把 arcs 的 Linux 要求套到 CSK/HISI 台架。
+
+## 外部工具优先顺序（重要）
+
+烧录前先按这个顺序找能力，不要一上来就写脚本：
+
+1. `index/index.json` 与 `assets/manifest.json` 里已有工具和驱动 → 用现成 profile 直接跑。
+2. 工具不在 burner 里、但本次任务能提供工具和固件 → 走 `external-tool`：把工具和固件登记进任务 `assets`（bytes + sha256），profile 写 `driver: external-tool`、`argv_template`、`success_markers`，可选 `expected_md5` / `expected_write_bytes` / `require_progress` / `require_finished`，再写 `runtime`。**不需要改 burner 代码**。
+3. 连工具都提供不了 → 停下来找工具，不允许"先烧再说"。
+
+`external-tool` 的边界：burner 负责资产校验、参数拼装、日志、判定和回执；工具自己的行为和回显由 profile 描述。arcs/cskburn 就是这套机制的第一个实例。
 
 ## 何时用
 
@@ -127,6 +143,7 @@ python scripts\burn.py all --profile ... --run-dir ... --device-snapshot role-ma
 
 - `scripts/profiles/tcl-pvm1005.json`：TCL 台架实测值（COM6 控制、COM3 CSK、COM4 HISI、`uut-switch1`/`uut-csk-boot`、BurnTool 后 `115200 → AT+FTM=0 → 921600`）。
 - `scripts/profiles/venusws63-pvm1003-t2b.json` / `-t2a.json`：Midea VenusA+WS63 双芯片台架；T2B 优先（control COM8、VenusA COM5、WS63 COM3），T2B burn FAIL 才切 T2A 一次。WS63 清理 `0x6013/0x6014` 只在 `cleanup:hisi`，BurnTool 结束后 `AT+FTM=0 @921600` 再上下电。
+- `scripts/profiles/arcs-dooya.json`：Dooya CSK6012 / `arcs`，Linux x86_64 + `cskburn` 2.0.9 ELF；烧录口和日志口是 NOAH-697 参考值，换节点必须重新枚举；PASS 要求 100.00% + `Finished` + md5 + `AP main loop cnt`。
 - `scripts/profiles/midea-csk6.json`：Media/美的 **draft**，声明自己的驱动方式与待测量项，不继承 TCL 的任何端口/命令/时序。
 - `scripts/profiles/csk6-hisi-dev01.json`：CSK6 + HISI CH344 四串口 dev01 台架（win003/win005 **共用一台**）**draft**，单台 `device` 块（历史批准 `NOAH-266`，已消耗，保留供复现）。
   端口只是 win003 参考值：**跨节点禁止复用 COM 映射**，运行时必须逐节点枚举并传 `--device-snapshot`。

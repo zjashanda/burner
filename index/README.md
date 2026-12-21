@@ -42,6 +42,7 @@ burner/index/manifest.json → burner/index/index.json → 选中 capability →
 | `burn.port-asset-preflight` | 只读预检 | `wf.burn.preflight-only` | active |
 | `burn.csk6-hisi-dev01` | CSK6+HISI CH344 dev01 台架（win003/win005） | `wf.burn.csk6-hisi-dev01` | draft |
 | `burn.csk6-hisi-multi-bench` | 每节点 dev01–dev04 逐台轮换（一台一批准一 ledger） | `wf.burn.csk6-hisi-multi-bench` | draft |
+| `burn.arcs-cskburn` | CSK6012 / arcs，Linux x86_64 cskburn | `wf.burn.arcs-cskburn` | active |
 
 `midea-csk6` 只有 `burn.port-asset-preflight`：profile 是 `draft`，写阶段一律拒绝。
 
@@ -58,6 +59,19 @@ burner/index/manifest.json → burner/index/index.json → 选中 capability →
 `--bench` 选中一台，该台 `write_started` 之后换新 ref 也拒绝；`control.timing.power_sequence=connect_then_power`
 让工具先持有烧录口再上下电，时序证据落 `steps/burn-*.json` 的 `timing` 与 `reset_log.jsonl`。
 `promote` 只产出被选中那台的 measured profile。
+
+
+### arcs / cskburn
+
+`arcs-dooya` 是 CSK6012/arcs 的 Linux 路径：
+
+- 工具：`arcs-cskburn` 2.0.9，ELF x86-64，**只能 Linux 执行**
+- 固件：`arcs-dooya-fw-all-20261214-v1.0.1`
+- 链路：`preflight -> burn:arcs -> verify:arcs -> receipt`
+- 驱动：`external-tool`（`arcs-cskburn` 为历史别名），由 profile 的 `runtime` 拒绝 Windows、要求 ELF，按 100.00% / `Finished` / md5 / range bytes 判定
+- 扩展方式：换工具只改 profile 与任务 assets，不改 burner 代码；arcs 是 `external-tool` 的第一个实例
+- verify：捕获 921600 日志，要求 `AP main loop cnt`
+- 原始证据：NOAH-697；首次 burner 包装执行仍需同台架回归
 
 ## 5. 前置检查（任何写阶段之前）
 

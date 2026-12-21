@@ -210,17 +210,19 @@
       "module": "preflight",
       "chip": [
         "venusa",
-        "hisi"
+        "hisi",
+        "arcs"
       ],
       "project": [
         "tcl-pvm1005",
         "midea-csk6",
-        "csk6-hisi-dev01"
+        "csk6-hisi-dev01",
+        "arcs-dooya"
       ],
       "firmware_family": [
         "any-registered"
       ],
-      "profile": "tcl-pvm1005 | midea-csk6 | csk6-hisi-dev01",
+      "profile": "tcl-pvm1005 | midea-csk6 | csk6-hisi-dev01 | arcs-dooya",
       "workflow": "wf.burn.preflight-only",
       "inputs": [
         "profile（必填）",
@@ -421,6 +423,46 @@
       "evidence_schema": "burner-receipt/v1",
       "version": "1.6.2",
       "status": "active"
+    },
+    {
+      "capability_id": "burn.arcs-cskburn",
+      "skill": "burner",
+      "module": "burn",
+      "chip": [
+        "arcs"
+      ],
+      "project": [
+        "arcs-dooya"
+      ],
+      "firmware_family": [
+        "arcs-dooya-fw-all-20261214-v1.0.1"
+      ],
+      "profile": "arcs-dooya",
+      "workflow": "wf.burn.arcs-cskburn",
+      "inputs": [
+        "profile: scripts/profiles/arcs-dooya.json",
+        "cskburn 2.0.9 (Linux x86_64 ELF) + fw-all-20261214-v1.0.1.bin",
+        "live /dev/ttyACM* ports or --device-snapshot"
+      ],
+      "outputs": [
+        "steps/preflight.json",
+        "steps/burn-arcs.json",
+        "steps/verify-arcs.json",
+        "tool_logs/tool_arcs.log",
+        "serial_logs/burn-arcs.log",
+        "serial_logs/verify-arcs_arcs.log",
+        "run.receipt.json (burner-receipt/v1)"
+      ],
+      "preconditions": [
+        "Linux x86_64 only: cskburn 2.0.9 is an ELF; cskburn.exe is a different Windows build and must not be substituted",
+        "profile status=measured; re-enumerate /dev/ttyACM* on the target node and prefer --device-snapshot",
+        "asset sha256/bytes verified: tool 2a875d41..., firmware 35d119e0...",
+        "write requires --confirm-write; no external relay is declared (control.kind=manual)",
+        "first burner wrapper run on the same bench is a regression, not a new bench measurement"
+      ],
+      "evidence_schema": "burner-receipt/v1",
+      "version": "1.0.0",
+      "status": "active"
     }
   ],
   "chips": [
@@ -467,6 +509,18 @@
         "csk6-hisi-dev01"
       ],
       "status": "draft"
+    },
+    {
+      "chip_id": "arcs",
+      "name": "CSK6012 / arcs",
+      "driver": "external-tool",
+      "driver_legacy_alias": "arcs-cskburn",
+      "boot_required": false,
+      "tool": "arcs-cskburn",
+      "platform": "linux-x86_64",
+      "profiles": [
+        "arcs-dooya"
+      ]
     }
   ],
   "projects": [
@@ -585,6 +639,22 @@
         "burn.midea-venusws63-pvm1003"
       ],
       "note": "T2B 优先；T2B burn FAIL 才切 T2A 一次。profile 值来自旧 auto_burn.py 与 2.9.12 OTA 台架；2.9.14 平台首跑是系统级验收门。"
+    },
+    {
+      "project_id": "arcs-dooya",
+      "board": "Dooya curtain CSK6012 (arcs); CSK6012_Combo is only the USB audio enumeration name",
+      "node": "aitestu",
+      "board_family": "generic",
+      "profile": "scripts/profiles/arcs-dooya.json",
+      "profile_status": "measured",
+      "verified_on": "2026-12-21",
+      "verified_by": "NOAH-697",
+      "capabilities": [
+        "burn.arcs-cskburn",
+        "burn.port-asset-preflight"
+      ],
+      "knowledge": [],
+      "blocked_reason": null
     }
   ],
   "firmware_profiles": [
@@ -638,6 +708,16 @@
       "sha256": "d973c3c7ae6133228930d59e298d8db73cdc9185699f796d07cf0ccba4b8e8a2",
       "write_addr": "由 BurnTool -onlyburn 9 个分区决定",
       "note": "由 V40.1.11 包解包得到（HISI/ws63-liteos-app_all.fwpkg）；内嵌 9 个分区名"
+    },
+    {
+      "firmware_id": "arcs-dooya-fw-all-20261214-v1.0.1",
+      "chip": "arcs",
+      "version": "v1.0.1",
+      "file": "fw-all-20261214-v1.0.1.bin",
+      "bytes": 4539840,
+      "sha256": "35d119e0a799316027132a84da6ef2707a56143ffb32dc415eb50b68f4c9749b",
+      "write_addr": "0x0",
+      "note": "NOAH-697 cskburn run: 100.00%, Finished, md5 6b35a69f28a3a7623a025dd18f7641f8."
     }
   ],
   "tools": [
@@ -667,6 +747,17 @@
       "chip": "csk6",
       "install": "assets/manifest.json → install.material_rel（V40.1.11 包 CSK/ 目录）/ cache_rel",
       "note": "与 csk-uart-burn-tool 1.0.10 不同资产，CSK6 台架只用本变体"
+    },
+    {
+      "tool_id": "arcs-cskburn",
+      "version": "2.0.9",
+      "file": "cskburn",
+      "bytes": 464488,
+      "sha256": "2a875d41f13a6226e663e74641a0e3bd898aa283bd9b63a476036398023d81e0",
+      "chip": "arcs",
+      "platform": "linux-x86_64",
+      "install": "assets/manifest.json -> install.cache_rel (tools/arcs/cskburn/2.0.9/cskburn)",
+      "note": "Linux ELF only; cskburn.exe is a different Windows build and must not be substituted."
     }
   ],
   "workflows": [
@@ -873,6 +964,17 @@
           "kb": "PRD-0020"
         }
       ]
+    },
+    {
+      "workflow_id": "wf.burn.arcs-cskburn",
+      "steps": [
+        "preflight",
+        "burn:arcs",
+        "verify:arcs",
+        "receipt"
+      ],
+      "entry": "python scripts/burn.py all --profile scripts/profiles/arcs-dooya.json --run-dir <dir> --confirm-write",
+      "note": "Linux-only. cskburn resets the target itself; verify captures the console and requires AP main loop cnt. Do not use a Windows player/tool path as a substitute."
     }
   ],
   "compatibility": [
@@ -931,6 +1033,14 @@
       "firmware": "Midea VenusA/WS63 T2B/T2A 现场包（materials manifest 记录 bytes/SHA-256）",
       "status": "measured",
       "evidence": "旧 auto_burn.py 实测语义 + 2.9.12 OTA 台架；NOAH-625 2.9.14 实机失败证据；PRD-0023 回填 800ms/2000ms 与 ACP 乱码解析"
+    },
+    {
+      "profile": "arcs-dooya",
+      "chip": "arcs",
+      "tool": "arcs-cskburn@2.0.9 (Linux x86_64 ELF)",
+      "firmware": "arcs-dooya-fw-all-20261214-v1.0.1",
+      "status": "measured",
+      "evidence": "NOAH-697 raw cskburn run: 100.00%, Finished, md5 6b35a69f28a3a7623a025dd18f7641f8; first burner wrapper regression pending authorization."
     }
   ],
   "task_dir_contract": {
