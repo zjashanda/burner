@@ -233,7 +233,10 @@
         "file_type": "ELF 64-bit LSB pie executable, x86-64, dynamically linked, stripped",
         "verified_at": "2026-12-21",
         "note": "SFTP read from /home/aitestu/workspace/tasks/NOAH-697/assets/cskburn; bytes and sha256 re-verified locally."
-      }
+      },
+      "status": "published",
+      "published_at": "2026-12-21 18:11:37",
+      "published_by": "8091 /v1/tools registry (verified 2026-12-22)"
     },
     {
       "id": "arcs-dooya-fw-all-20261214-v1.0.1",
@@ -258,7 +261,10 @@
         "node": "aitestu",
         "verified_at": "2026-12-21",
         "note": "Local copy D:\\workstation\\quattro\\duyaA\\fw-all-20261214-v1.0.1.bin; sha256 and bytes verified against the NOAH-697 remote copy."
-      }
+      },
+      "status": "published",
+      "published_at": "2026-12-21 18:11:47",
+      "published_by": "8091 /v1/tools registry (verified 2026-12-22)"
     }
   ],
   "updated_at": "2026-11-19 16:55:00",
