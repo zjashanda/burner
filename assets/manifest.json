@@ -217,9 +217,10 @@
         "note": "cskburn 2.0.9 is a Linux ELF; cskburn.exe is a different Windows build and must never be substituted."
       },
       "oss": {
-        "key": "noahsark/assets/burn/arcs/cskburn/2.0.9/cskburn",
+        "key": "noahsark/assets/blobs/2a/2a875d41f13a6226e663e74641a0e3bd898aa283bd9b63a476036398023d81e0/cskburn",
         "object": "cskburn",
-        "download": "ossutil"
+        "download": "public-http",
+        "url": "https://listenai-test-internal.oss-cn-beijing.aliyuncs.com/noahsark/assets/blobs/2a/2a875d41f13a6226e663e74641a0e3bd898aa283bd9b63a476036398023d81e0/cskburn"
       },
       "install": {
         "cache_rel": "tools/arcs/cskburn/2.0.9/cskburn"
@@ -243,9 +244,10 @@
       "bytes": 4539840,
       "sha256": "35d119e0a799316027132a84da6ef2707a56143ffb32dc415eb50b68f4c9749b",
       "oss": {
-        "key": "noahsark/assets/burn/arcs/dooya-fw-all/20261214-v1.0.1/fw-all-20261214-v1.0.1.bin",
+        "key": "noahsark/assets/blobs/35/35d119e0a799316027132a84da6ef2707a56143ffb32dc415eb50b68f4c9749b/fw-all-20261214-v1.0.1.bin",
         "object": "fw-all-20261214-v1.0.1.bin",
-        "download": "ossutil"
+        "download": "public-http",
+        "url": "https://listenai-test-internal.oss-cn-beijing.aliyuncs.com/noahsark/assets/blobs/35/35d119e0a799316027132a84da6ef2707a56143ffb32dc415eb50b68f4c9749b/fw-all-20261214-v1.0.1.bin"
       },
       "install": {
         "material_rel": "arcs/fw/fw-all-20261214-v1.0.1.bin"
