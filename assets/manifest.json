@@ -264,7 +264,11 @@
       },
       "status": "published",
       "published_at": "2026-12-21 18:11:47",
-      "published_by": "8091 /v1/tools registry (verified 2026-12-22)"
+      "published_by": "8091 /v1/tools registry (verified 2026-12-22)",
+      "platform": "linux-x86_64",
+      "runtime": {
+        "note": "固件本体由 Linux x86_64 上的 cskburn 2.0.9 烧写；platform 指烧写宿主平台"
+      }
     }
   ],
   "updated_at": "2026-11-19 16:55:00",
