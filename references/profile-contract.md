@@ -404,5 +404,5 @@ device snapshot: /path/role-map.json
 
 ```bash
 python scripts/burn.py plan --profile scripts/profiles/tcl-pvm1005.json \
-  --run-dir /home/zhsh/workspace/tasks/<task>/run --device-snapshot role-map.json
+  --run-dir $HOME/workspace/tasks/<task>/run --device-snapshot role-map.json
 ```
