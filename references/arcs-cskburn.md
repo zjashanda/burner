@@ -81,12 +81,28 @@ preflight -> burn:arcs -> verify:arcs -> receipt
 
 | 现象 | 优先检查 |
 |---|---|
-| 没有日志 | 日志口是否是 `/dev/ttyACM0` @921600；设备是否仍在工厂模式；是否已重新上电 |
+| 没有日志 | 日志口是否是 `/dev/ttyACM0` @921600；设备是否仍在工厂模式；是否已重新上电；USB 声卡还在但所有 ACM 全 0 字节时按 7.1 复位 |
 | 工具打不开串口 | `/dev/ttyACM5` 是否存在；当前用户是否有读写权限；端口是否被占用 |
 | 工具拒绝启动 | 工具是否 ELF；是否在 Windows 上误跑；sha256 是否匹配 |
 | 不进 boot | 检查烧录口和日志口是否接反；检查 cskburn reset 时序；必要时重新插拔 |
 | 校验失败 | 固件 sha/bytes 是否匹配；md5 是否与基线一致；flash 是否被锁 |
 | 进度不到 100% | 串口掉线、供电不稳、波特率错误或工具超时 |
+
+### 7.1 AP 挂死（串口全静默）的复位
+
+判据（三条同时成立）：`lsusb` 仍有 `8765:5678`、`aplay -l` 仍有 `card 2: CSK6012Combo`、`/dev/ttyACM0..ACM4` 在所有波特率下读取 0 字节。说明 USB gadget 还活着但 AP 应用没跑，不是接错口。
+
+复位（**不写 flash**，只进 update mode 再复位）：
+
+```bash
+~/.ark/assets/arcs-cskburn/2.0.9/cskburn -C arcs -s /dev/ttyACM5 -b 1500000 --chip-id
+# 期望：Entering update mode... / chip-id: <16 hex> / Detected flash size / Resetting... / Finished
+stty -F /dev/ttyACM0 921600 raw -echo; timeout 5 cat /dev/ttyACM0
+```
+
+实测（2026-12-24，NOAH-755，节点 `aitestu`）：复位前 ACM0-ACM4 全 0 字节、声卡正常；`--chip-id` 返回 `1BC03B6BBDC95620` 并 `Resetting... Finished`，复位后 ACM0 立即恢复 `I/wakeup_algo` 日志。复位后等 10-15 s 再跑用例。
+
+`--chip-id` 只读芯片 ID 并复位，不修改任何分区；不要用 `--erase` 或整片烧录来“修复没日志”。
 
 ## 8. 证据与来源
 
