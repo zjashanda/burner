@@ -60,7 +60,17 @@
         "issue": "NOAH-260",
         "node": "win003",
         "version_string": "version: v1.0.5, build time = 2025-03-06_16:04:23",
-        "note": "与 csk-uart-burn-tool（1.0.10，10892822 B，sha256 56aefe47…）是两个不同资产：不覆盖、不复用 sha256、不伪装成同一文件；CSK6 台架只用本变体"
+        "note": "与 csk-uart-burn-tool（1.0.10，10892822 B，sha256 56aefe47…）是两个不同资产：不覆盖、不复用 sha256、不伪装成同一文件；CSK6 台架只用本变体 | 不能烧 CSK3022/半双工台架（无 -i/-interface，LING-203 run 实测 CONNECT CHIP OVERTIME）；CSK3022 用 csk3022-uart-burn-tool。"
+      },
+      "usage": "Uart_Burn_Tool.exe (CSK6 UART burn; profile-driven serial + image paths, verifies MD5); CLI has no -i/--interface",
+      "applicability": {
+        "burns": [
+          "CSK6/VenusA"
+        ],
+        "not_for": [
+          "CSK3022 (Mars) on the bsz001 CH344 half-duplex bench: no -i/--interface, fails with CONNECT CHIP OVERTIME"
+        ],
+        "requires": []
       }
     },
     {
@@ -269,8 +279,52 @@
       "runtime": {
         "note": "固件本体由 Linux x86_64 上的 cskburn 2.0.9 烧写；platform 指烧写宿主平台"
       }
+    },
+    {
+      "id": "csk3022-uart-burn-tool",
+      "kind": "tool",
+      "target_chip": "CSK3022",
+      "version": "unversioned-20261216",
+      "file": "uart_burn_tool_mars.exe",
+      "bytes": 9308532,
+      "sha256": "820f75f77e21f274496636a815f49eac018dadc8aa88d8b615b2cbfacef55250",
+      "platform": "windows-x86_64",
+      "usage": "uart_burn_tool_mars.exe -b 1500000 -p {port} -f {image} -m -d -a 0x0 -i adaptive-duplex -s",
+      "applicability": {
+        "burns": [
+          "CSK3022 (Mars)"
+        ],
+        "not_for": [],
+        "requires": [
+          "-i adaptive-duplex: mandatory on the bsz001 CH344 half-duplex bench"
+        ],
+        "pass_markers": [
+          "CONNECT ROM AND DOWNLOAD RAM LOADER SUCCESS",
+          "SEND MD5 COMMAND WITH RAM SUCCESS",
+          "SEND END COMMAND SUCCESS"
+        ]
+      },
+      "oss": {
+        "key": "noahsark/assets/blobs/82/820f75f77e21f274496636a815f49eac018dadc8aa88d8b615b2cbfacef55250/uart_burn_tool_mars.exe",
+        "object": "uart_burn_tool_mars.exe",
+        "download": "public-http",
+        "url": "https://listenai-test-internal.oss-cn-beijing.aliyuncs.com/noahsark/assets/blobs/82/820f75f77e21f274496636a815f49eac018dadc8aa88d8b615b2cbfacef55250/uart_burn_tool_mars.exe"
+      },
+      "install": {
+        "cache_rel": "tools/csk3022/uart-burn-tool-mars/20261216/uart_burn_tool_mars.exe"
+      },
+      "provenance": {
+        "source": "bsz001 D:/zhsh/workspace/tasks/LING-203/assets/uart_burn_tool_mars.exe; identical bytes to mars-sdk tools/uartool/Uart_Burn_Tool.exe and the pvm1005 Trisolaris windows/burn.ps1 bundle",
+        "issue": "LING-203",
+        "node": "bsz001",
+        "verified_at": "2026-12-24",
+        "note": "能烧 CSK3022；必须带 -i adaptive-duplex；不能烧 CSK6（用 csk6-uart-burn-tool-v1.0.5）；LING-203 run2 三标记 + 384 块 + exit=0 PASS"
+      },
+      "status": "published",
+      "published_at": "2026-12-24 08:33:32",
+      "published_by": "8091 /v1/tools registry (csk3022-uart-burn-tool)"
     }
   ],
-  "updated_at": "2026-11-19 16:55:00",
-  "updated_by": "NOAH-263"
+  "updated_at": "2026-12-24 08:40:00",
+  "updated_by": "LING-203"
 }

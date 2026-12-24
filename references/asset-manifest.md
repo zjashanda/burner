@@ -86,7 +86,7 @@ python scripts\burn.py preflight --profile ... --run-dir ... --asset-cache D:\zh
 - `local-only`：不联网，缺文件即 BLOCKED。
 - 缺 bucket 环境变量或 `ossutil` 不在 PATH：抛 `FetchBlocked`，不猜默认 bucket、不静默回退。
 
-## 5. 已登记资产（2026-11-19）
+## 5. 已登记资产（2026-12-24）
 
 | id | 类型 | 芯片 | 版本 | SHA-256（前 16） |
 |---|---|---|---|---|
@@ -98,8 +98,31 @@ python scripts\burn.py preflight --profile ... --run-dir ... --asset-cache D:\zh
 | `csk6-v40.1.11-package` | firmware（分发包） | CSK6/VenusA | V40.1.11 | `b70eca75db330e80` |
 | `csk6-v40.1.11-fw-img` | firmware | CSK6/VenusA | V40.1.11 | `db0a618d570bcf25` |
 | `hisi-ws63-v40.1.11-all-fwpkg` | firmware | HI3863/WS63 | V40.1.11 | `d973c3c7ae613322` |
+| `csk3022-uart-burn-tool` | tool | CSK3022（Mars） | unversioned-20261216 | `820f75f77e21f274` |
 
 `BurnTool.exe` 需要同目录 DLL（`libburn.dll`、Qt5*.dll 等），节点缓存要保留整个 `BurnTool_Gold` 目录。
+
+### 5.2 芯片适用性：能烧什么 / 不能烧什么
+
+工具的身份是 `id + sha256`，适用芯片写进 `applicability`，**不能靠文件名猜**。
+
+| 工具 id | 能烧 | 不能烧 | 原因 |
+|---|---|---|---|
+| `csk3022-uart-burn-tool`（`uart_burn_tool_mars.exe`） | CSK3022（Mars） | CSK6 / CSK7 | 只用于 CSK3022；参数必须带 `-i adaptive-duplex` |
+| `csk6-uart-burn-tool-v1.0.5`（`Uart_Burn_Tool.exe`） | CSK6/VenusA | **CSK3022（Mars）** | CLI **没有 `-i/--interface`**，无法在 CH344 半双工台架设 `adaptive-duplex`，实测 `CONNECT CHIP OVERTIME`（LING-203 首个 run FAIL） |
+| `csk-uart-burn-tool`（1.0.10） | CSK7/VenusA | CSK3022 / CSK6 | 版本与协议不同，不能互换 |
+
+CSK3022 标准命令（bsz001 台架实测，LING-203 run2 PASS）：
+
+```text
+uart_burn_tool_mars.exe -b 1500000 -p <COMx> -f <image.bin> -m -d -a 0x0 -i adaptive-duplex -s
+```
+
+判据：`CONNECT ROM AND DOWNLOAD RAM LOADER SUCCESS` + `SEND MD5 COMMAND WITH RAM SUCCESS` +
+`SEND END COMMAND SUCCESS` + `exit=0` + 384 个 4096B 块（ID 0..383）。
+
+> 排查顺序：先查 registry（`GET /v1/tools/{id}` 或 `ark-node asset fetch`），确认 `target_chip` 与 `applicability`；
+> 半双工台架先确认工具是否支持 `-i`，不要拿 CSK6 工具硬烧 CSK3022。
 
 ### 5.1 固件包内绑定工具是独立资产
 
