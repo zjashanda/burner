@@ -293,9 +293,9 @@ draft profile 的写阶段一律拒绝，而 measured 必须给出的 `expected_
 | 维度 | T2B（优先） | T2A（T2B FAIL 后一次） |
 |---|---|---|
 | 节点 | pvm1003 | pvm1003 |
-| 控制串口 | COM8@115200 | COM23@115200 |
-| VenusA | COM5@921600，烧录 3000000 | COM22@921600，烧录 3000000 |
-| WS63 | COM3@921600，BurnTool `-com:3`、`signalbaud:1000000` | COM21@921600，BurnTool `-com:21`、`signalbaud:1000000` |
+| 控制串口 | COM13@115200（2026-12-14 实测；旧 COM8 已作废） | COM23@115200 |
+| VenusA | COM10@921600，烧录 3000000（旧 COM5 已作废） | COM22@921600，烧录 3000000 |
+| WS63 | COM9@921600，BurnTool `-com:9`、`signalbaud:1000000`（旧 COM3 已作废） | COM21@921600，BurnTool `-com:21`、`signalbaud:1000000` |
 | VenusA argv | `-s -b {baud} -p {port} -f {image} -l -m -d -a {addr}`；`.hex` 自动去掉 `-a` | 同 T2B |
 | WS63 清理 | `cleanup:hisi` 在 `burn:hisi` 前发送 `0x6013`/`0x6014`，再 `flash show` | 同 T2B |
 | WS63 判定 | 最后一条 `烧写结果` + 8/8 分区；ACP 乱码 `??bin??:` 需 exit=0/显式终止才可结构化成功 | 同 T2B |

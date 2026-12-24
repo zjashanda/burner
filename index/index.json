@@ -941,7 +941,7 @@
       "judgement_items": [
         {
           "n": 1,
-          "item": "T2B/T2A 台架身份与 COM8/COM5/COM3 或 COM23/COM22/COM21 映射",
+          "item": "T2B/T2A 台架身份与 profile.port_map_reference 的实测端口映射（T2B 2026-12-14 基线 COM13/COM10/COM9；T2A COM23/COM22/COM21）",
           "maps_to": "preflight",
           "kb": "PRD-0020"
         },

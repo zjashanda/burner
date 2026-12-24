@@ -142,7 +142,7 @@ python scripts\burn.py all --profile ... --run-dir ... --device-snapshot role-ma
 ## profile 分层
 
 - `scripts/profiles/tcl-pvm1005.json`：TCL 台架实测值（COM6 控制、COM3 CSK、COM4 HISI、`uut-switch1`/`uut-csk-boot`、BurnTool 后 `115200 → AT+FTM=0 → 921600`）。
-- `scripts/profiles/venusws63-pvm1003-t2b.json` / `-t2a.json`：Midea VenusA+WS63 双芯片台架；T2B 优先（control COM8、VenusA COM5、WS63 COM3），T2B burn FAIL 才切 T2A 一次。WS63 清理 `0x6013/0x6014` 只在 `cleanup:hisi`，BurnTool 结束后 `AT+FTM=0 @921600` 再上下电。
+- `scripts/profiles/venusws63-pvm1003-t2b.json` / `-t2a.json`：Midea VenusA+WS63 双芯片台架；T2B 优先，T2B burn FAIL 才切 T2A 一次。端口一律以各 profile 的 `port_map_reference` 为准，并在每次任务前用 `--device-snapshot` 重新枚举；T2B 2026-12-14 实测基线是 control COM13 / VenusA COM10 / WS63 COM9，旧 `COM8/5/3` 已作废。WS63 清理 `0x6013/0x6014` 只在 `cleanup:hisi`，BurnTool 结束后 `AT+FTM=0 @921600` 再上下电。
 - `scripts/profiles/arcs-dooya.json`：Dooya CSK6012 / `arcs`，Linux x86_64 + `cskburn` 2.0.9 ELF；烧录口和日志口是 NOAH-697 参考值，换节点必须重新枚举；PASS 要求 100.00% + `Finished` + md5 + `AP main loop cnt`。
 - `scripts/profiles/midea-csk6.json`：Media/美的 **draft**，声明自己的驱动方式与待测量项，不继承 TCL 的任何端口/命令/时序。
 - `scripts/profiles/csk6-hisi-dev01.json`：CSK6 + HISI CH344 四串口 dev01 台架（win003/win005 **共用一台**）**draft**，单台 `device` 块（历史批准 `NOAH-266`，已消耗，保留供复现）。
@@ -186,7 +186,7 @@ python tools\time_lint.py --gate            # 时间契约：0 违规才算过�
 3. **BurnTool 默认端口是 COM6（控制台）**：必须显式 `-com:4`，不要直接跑包里的 bat。
 4. **BurnTool 的 stdout 为空是常态**：成功证据在 `BurnTool_Gold\optLog\optLog_*.txt`，不在 stdout。中文系统正常时标题是 `烧写bin文件`；本机 ANSI 代码页可能写成 `??bin??:`，解析器两种都认，但必须仍有精确 8/8 `onlyburn` 分区、无失败词，并且工具 exit=0 或被流程显式终止。旧 T2B 流程在结果出现后 Ctrl+C 终止工具，本 Skill 把“显式终止”记录为 `tool_terminated`；工具 exit=5 或崩溃即使分区名齐全也必须 FAIL。
 5. **CSK 串口平时静默**：preflight 读不到版本不等于设备异常；版本证据以 `boot:venusa`/`verify:venusa` 后的启动横幅为准。若版本只在命令回显中出现，必须在 profile 声明 `verify.probe` 主动查询，不能靠被动窗口猜。
-6. **两台并发 = 双方失败**：CSK 烧录需要独占 boot strap 与 COM3；由 `BenchLock` 兜底。
+6. **两台并发 = 双方失败**：CSK 烧录需要独占 boot strap 与 profile 声明的 CSK 烧录口；由 `BenchLock` 兜底。
 7. **CSK6 台架的 COM 编号跟着节点变**：同一台 CH344 dev01 在 win003 与 win005 上编号完全不同，
    把另一节点的映射抄过来会把日志口当烧录口（`kb-knowledge-99ced0adc4e3`）。运行时必须传 `--device-snapshot`。
 8. **CSK6 烧录不看"像成功"**：`csk6-uart` 必须同时满足 WRITE SIZE = 实测字节数、设备 MD5 = 实测 MD5、
