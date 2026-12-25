@@ -48,7 +48,7 @@
         "key": "noahsark/assets/csk6/uart-burn-tool/1.0.5/Uart_Burn_Tool.exe",
         "object": "Uart_Burn_Tool.exe",
         "download": "public-http",
-        "url": "https://listenai-test-internal.oss-cn-beijing.aliyuncs.com/noahsark/assets/csk6/uart-burn-tool/1.0.5/Uart_Burn_Tool.exe"
+        "url": "https://listenai-test-internal-2.oss-cn-beijing.aliyuncs.com/noahsark/assets/csk6/uart-burn-tool/1.0.5/Uart_Burn_Tool.exe"
       },
       "source_precedence": "material-first",
       "install": {
@@ -150,7 +150,7 @@
         "key": "noahsark/assets/csk6/firmware/V40.1.11/V40.1.11_20261119094552.7z",
         "object": "V40.1.11_20261119094552.7z",
         "download": "public-http",
-        "url": "https://listenai-test-internal.oss-cn-beijing.aliyuncs.com/noahsark/assets/csk6/firmware/V40.1.11/V40.1.11_20261119094552.7z"
+        "url": "https://listenai-test-internal-2.oss-cn-beijing.aliyuncs.com/noahsark/assets/csk6/firmware/V40.1.11/V40.1.11_20261119094552.7z"
       },
       "install": {
         "material_rel": "csk6/V40.1.11_20261119094552.7z"
@@ -174,7 +174,7 @@
         "key": "noahsark/assets/csk6/firmware/V40.1.11/fw.img",
         "object": "fw.img",
         "download": "public-http",
-        "url": "https://listenai-test-internal.oss-cn-beijing.aliyuncs.com/noahsark/assets/csk6/firmware/V40.1.11/fw.img"
+        "url": "https://listenai-test-internal-2.oss-cn-beijing.aliyuncs.com/noahsark/assets/csk6/firmware/V40.1.11/fw.img"
       },
       "install": {
         "material_rel": "csk6/V40.1.11_20261119094552/CSK/fw.img"
@@ -198,7 +198,7 @@
         "key": "noahsark/assets/hisi/firmware/V40.1.11/ws63-liteos-app_all.fwpkg",
         "object": "ws63-liteos-app_all.fwpkg",
         "download": "public-http",
-        "url": "https://listenai-test-internal.oss-cn-beijing.aliyuncs.com/noahsark/assets/hisi/firmware/V40.1.11/ws63-liteos-app_all.fwpkg"
+        "url": "https://listenai-test-internal-2.oss-cn-beijing.aliyuncs.com/noahsark/assets/hisi/firmware/V40.1.11/ws63-liteos-app_all.fwpkg"
       },
       "install": {
         "material_rel": "csk6/V40.1.11_20261119094552/HISI/ws63-liteos-app_all.fwpkg"
@@ -230,7 +230,7 @@
         "key": "noahsark/assets/blobs/2a/2a875d41f13a6226e663e74641a0e3bd898aa283bd9b63a476036398023d81e0/cskburn",
         "object": "cskburn",
         "download": "public-http",
-        "url": "https://listenai-test-internal.oss-cn-beijing.aliyuncs.com/noahsark/assets/blobs/2a/2a875d41f13a6226e663e74641a0e3bd898aa283bd9b63a476036398023d81e0/cskburn"
+        "url": "https://listenai-test-internal-2.oss-cn-beijing.aliyuncs.com/noahsark/assets/blobs/2a/2a875d41f13a6226e663e74641a0e3bd898aa283bd9b63a476036398023d81e0/cskburn"
       },
       "install": {
         "cache_rel": "tools/arcs/cskburn/2.0.9/cskburn"
@@ -260,7 +260,7 @@
         "key": "noahsark/assets/blobs/35/35d119e0a799316027132a84da6ef2707a56143ffb32dc415eb50b68f4c9749b/fw-all-20261214-v1.0.1.bin",
         "object": "fw-all-20261214-v1.0.1.bin",
         "download": "public-http",
-        "url": "https://listenai-test-internal.oss-cn-beijing.aliyuncs.com/noahsark/assets/blobs/35/35d119e0a799316027132a84da6ef2707a56143ffb32dc415eb50b68f4c9749b/fw-all-20261214-v1.0.1.bin"
+        "url": "https://listenai-test-internal-2.oss-cn-beijing.aliyuncs.com/noahsark/assets/blobs/35/35d119e0a799316027132a84da6ef2707a56143ffb32dc415eb50b68f4c9749b/fw-all-20261214-v1.0.1.bin"
       },
       "install": {
         "material_rel": "arcs/fw/fw-all-20261214-v1.0.1.bin"
@@ -308,7 +308,7 @@
         "key": "noahsark/assets/blobs/82/820f75f77e21f274496636a815f49eac018dadc8aa88d8b615b2cbfacef55250/uart_burn_tool_mars.exe",
         "object": "uart_burn_tool_mars.exe",
         "download": "public-http",
-        "url": "https://listenai-test-internal.oss-cn-beijing.aliyuncs.com/noahsark/assets/blobs/82/820f75f77e21f274496636a815f49eac018dadc8aa88d8b615b2cbfacef55250/uart_burn_tool_mars.exe"
+        "url": "https://listenai-test-internal-2.oss-cn-beijing.aliyuncs.com/noahsark/assets/blobs/82/820f75f77e21f274496636a815f49eac018dadc8aa88d8b615b2cbfacef55250/uart_burn_tool_mars.exe"
       },
       "install": {
         "cache_rel": "tools/csk3022/uart-burn-tool-mars/20261216/uart_burn_tool_mars.exe"
@@ -325,6 +325,6 @@
       "published_by": "8091 /v1/tools registry (csk3022-uart-burn-tool)"
     }
   ],
-  "updated_at": "2026-12-24 08:40:00",
-  "updated_by": "LING-203"
+  "updated_at": "2026-12-25 00:00:00",
+  "updated_by": "PRD-0082 OSS migration"
 }
